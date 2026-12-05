@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
 from app.models import (
+    AssignmentType,
     Chore,
     ChoreOccurrence,
     Household,
@@ -80,19 +81,33 @@ async def test_patch_disables_and_enables_a_chore(
     assert resp.json()["disabled"] is False
 
 
-async def test_patch_without_the_field_enables(
+async def test_patch_without_the_field_leaves_it_alone(
     make_user: MakeUser,
     make_household: MakeHousehold,
     make_chore: MakeChore,
     auth_client: AuthClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # PATCH is a documented full replace, so an omitted field takes its default.
+    # A client that predates the field (a token script, the future mobile app) must not
+    # re-enable a chore, or roll its overdue slot, just by editing something else.
+    monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
     user = await make_user()
     household = await make_household(members=[user])
-    chore = await make_chore(household=household, disabled=True)
+    chore = await make_chore(
+        household=household, start_date=LONG_AGO, repeats=RepeatPeriod.daily, disabled=True
+    )
+    other = await make_chore(household=household, title="Bins")
+    chore_id, other_id = chore.id, other.id
     client = await auth_client(user)
 
-    resp = await client.patch(f"/api/v1/chores/{chore.id}", json=_payload())
+    resp = await client.patch(f"/api/v1/chores/{chore_id}", json=_payload(title="Renamed"))
+    assert resp.status_code == 200
+    assert resp.json()["disabled"] is True
+    assert await _open_slot(db_session, chore_id) == datetime(2026, 10, 1, tzinfo=UTC)
+
+    # And the same for an enabled chore: omitted is "keep", not "set to False" or "True".
+    resp = await client.patch(f"/api/v1/chores/{other_id}", json=_payload(title="Bins"))
     assert resp.json()["disabled"] is False
 
 
@@ -545,3 +560,341 @@ async def test_stats_keep_the_skips_of_a_disabled_chore(
     body = (await client.get("/api/v1/stats")).json()
     assert body["kpis"]["skipped_in_range"] == 1
     assert [(s["title"], s["count"]) for s in body["most_skipped"]] == [("Plants", 1)]
+
+
+# --- re-enabling keeps the chore's own schedule ---------------------------
+
+
+async def _parked_chore_with_history(
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    household: Household,
+    user: User,
+    *,
+    repeats: RepeatPeriod,
+    repeat_interval: int,
+    start: date,
+    open_slot: datetime,
+) -> int:
+    """A disabled chore with one completion behind it and an open slot weeks overdue, so the
+    edit takes the snap branch and the phase lives only in the occurrence chain."""
+    chore = await make_chore(
+        household=household,
+        start_date=start,
+        repeats=repeats,
+        repeat_interval=repeat_interval,
+        disabled=True,
+        with_occurrence=False,
+    )
+    chore_id = chore.id
+    await make_occurrence(
+        chore=chore,
+        scheduled_for=datetime(start.year, start.month, start.day, tzinfo=UTC),
+        status=OccurrenceStatus.done,
+        completed_by=user,
+        completed_at=datetime(start.year, start.month, start.day, 9, tzinfo=UTC),
+    )
+    await make_occurrence(chore=chore, scheduled_for=open_slot)
+    return chore_id
+
+
+@pytest.mark.parametrize(
+    ("repeats", "interval", "start", "open_slot", "expected"),
+    [
+        # On the 1st: comes back on 1 January, not on the 5th it was switched back on.
+        ("monthly", 1, date(2026, 9, 1), datetime(2026, 10, 1, tzinfo=UTC), date(2027, 1, 1)),
+        # A Monday chore, unpinned: comes back on Monday the 7th, not Saturday the 5th.
+        ("weekly", 1, date(2026, 10, 5), datetime(2026, 10, 12, tzinfo=UTC), date(2026, 12, 7)),
+        # Every 2 weeks from Monday 5 Oct: 19 Oct, ... 30 Nov, 14 Dec. Not the 7th.
+        ("weekly", 2, date(2026, 10, 5), datetime(2026, 10, 19, tzinfo=UTC), date(2026, 12, 14)),
+    ],
+    ids=["monthly-day-of-month", "weekly-weekday", "fortnightly-phase"],
+)
+async def test_reenabling_keeps_the_chores_own_schedule(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    auth_client: AuthClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    repeats: str,
+    interval: int,
+    start: date,
+    open_slot: datetime,
+    expected: date,
+) -> None:
+    monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
+    user = await make_user()
+    household = await make_household(members=[user])
+    chore_id = await _parked_chore_with_history(
+        make_chore,
+        make_occurrence,
+        household,
+        user,
+        repeats=RepeatPeriod(repeats),
+        repeat_interval=interval,
+        start=start,
+        open_slot=open_slot,
+    )
+    client = await auth_client(user)
+
+    resp = await client.patch(
+        f"/api/v1/chores/{chore_id}",
+        json=_payload(
+            repeats=repeats,
+            repeat_interval=interval,
+            start_date=start.isoformat(),
+            disabled=False,
+        ),
+    )
+    assert resp.status_code == 200
+    slot = await _open_slot(db_session, chore_id)
+    assert slot == datetime(expected.year, expected.month, expected.day, tzinfo=UTC)
+
+
+async def test_reenabling_a_never_done_chore_keeps_its_start_dates_phase(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    auth_client: AuthClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No completions, so the slot is re-seeded from the start date and THEN rolled: a
+    # Monday start comes back on a Monday.
+    monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
+    user = await make_user()
+    household = await make_household(members=[user])
+    chore = await make_chore(
+        household=household,
+        start_date=date(2026, 10, 5),
+        repeats=RepeatPeriod.weekly,
+        disabled=True,
+    )
+    client = await auth_client(user)
+
+    await client.patch(
+        f"/api/v1/chores/{chore.id}",
+        json=_payload(repeats="weekly", start_date="2026-10-05", disabled=False),
+    )
+    assert await _open_slot(db_session, chore.id) == datetime(2026, 12, 7, tzinfo=UTC)
+
+
+# --- calendar turns: parked weeks pass turns -------------------------------
+
+
+async def _calendar_turn_chore(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    *,
+    open_slot: datetime,
+) -> tuple[Household, list[User], int]:
+    """Daily, alphabetical, 7-slot calendar turns from Monday 5 Oct, parked with Anna on the
+    hook. Turn k is days 7k..7k+6 from the start."""
+    anna = await make_user(email="anna@example.com", first_name="Anna")
+    ben = await make_user(email="ben@example.com", first_name="Ben")
+    cleo = await make_user(email="cleo@example.com", first_name="Cleo")
+    household = await make_household(members=[anna, ben, cleo])
+    chore = await make_chore(
+        household=household,
+        start_date=date(2026, 10, 5),
+        repeats=RepeatPeriod.daily,
+        assignment_type=AssignmentType.alphabetical,
+        turn_length=7,
+        turns_follow_calendar=True,
+        assignees=[anna, ben, cleo],
+        disabled=True,
+        with_occurrence=False,
+    )
+    chore_id = chore.id
+    await make_occurrence(chore=chore, scheduled_for=open_slot, assignee=anna)
+    return household, [anna, ben, cleo], chore_id
+
+
+def _turn_payload(people: list[User], **overrides: object) -> dict[str, object]:
+    return _payload(
+        start_date="2026-10-05",
+        assignment_type="alphabetical",
+        turn_length=7,
+        turns_follow_calendar=True,
+        assignee_ids=[u.id for u in people],
+        **overrides,
+    )
+
+
+async def _assignee(session: AsyncSession, chore_id: int) -> int | None:
+    session.expire_all()
+    return (
+        await session.execute(
+            select(ChoreOccurrence.assignee_id).where(
+                ChoreOccurrence.chore_id == chore_id,
+                ChoreOccurrence.status == OccurrenceStatus.open,
+            )
+        )
+    ).scalar_one()
+
+
+async def test_reenabling_a_calendar_turn_chore_hands_over_across_a_boundary(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    auth_client: AuthClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Parked on 20 Oct (turn 2), back on 5 Dec (turn 8): the turn passes once, to Ben. The
+    # form resends the shown assignee (Anna), which is not a choice.
+    monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
+    _, people, chore_id = await _calendar_turn_chore(
+        make_user,
+        make_household,
+        make_chore,
+        make_occurrence,
+        open_slot=datetime(2026, 10, 20, tzinfo=UTC),
+    )
+    anna, ben, _ = people
+    anna_id, ben_id = anna.id, ben.id
+    client = await auth_client(anna)
+
+    resp = await client.patch(
+        f"/api/v1/chores/{chore_id}",
+        json=_turn_payload(people, current_assignee_id=anna_id, disabled=False),
+    )
+    assert resp.status_code == 200
+    assert await _assignee(db_session, chore_id) == ben_id
+
+
+async def test_reenabling_within_the_same_turn_keeps_the_assignee(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    auth_client: AuthClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Parked on Tue 1 Dec, back on Sat 5 Dec: both in turn 8, so Anna keeps it.
+    monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
+    _, people, chore_id = await _calendar_turn_chore(
+        make_user,
+        make_household,
+        make_chore,
+        make_occurrence,
+        open_slot=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    anna_id = people[0].id
+    client = await auth_client(people[0])
+
+    await client.patch(f"/api/v1/chores/{chore_id}", json=_turn_payload(people, disabled=False))
+    assert await _assignee(db_session, chore_id) == anna_id
+
+
+async def test_reenabling_honours_an_assignee_chosen_in_the_same_edit(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    auth_client: AuthClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Across a boundary (would hand to Ben), but the edit picked Cleo: the choice stands.
+    monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
+    _, people, chore_id = await _calendar_turn_chore(
+        make_user,
+        make_household,
+        make_chore,
+        make_occurrence,
+        open_slot=datetime(2026, 10, 20, tzinfo=UTC),
+    )
+    cleo_id = people[2].id
+    client = await auth_client(people[0])
+
+    await client.patch(
+        f"/api/v1/chores/{chore_id}",
+        json=_turn_payload(people, current_assignee_id=cleo_id, disabled=False),
+    )
+    assert await _assignee(db_session, chore_id) == cleo_id
+
+
+async def test_reenabling_honours_a_clear_in_the_same_edit(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    auth_client: AuthClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
+    _, people, chore_id = await _calendar_turn_chore(
+        make_user,
+        make_household,
+        make_chore,
+        make_occurrence,
+        open_slot=datetime(2026, 10, 20, tzinfo=UTC),
+    )
+    client = await auth_client(people[0])
+
+    await client.patch(
+        f"/api/v1/chores/{chore_id}",
+        json=_turn_payload(people, clear_current_assignee=True, disabled=False),
+    )
+    assert await _assignee(db_session, chore_id) is None
+
+
+async def test_an_ordinary_edit_never_hands_a_calendar_turn_over(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    auth_client: AuthClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The handover belongs to re-enabling alone. Here an ENABLED chore's start date moves
+    # from 7 Dec back to 5 Oct, which re-seeds its never-done slot nine turns earlier: a
+    # crossing, but an edit, not weeks passing, so Anna keeps it.
+    monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
+    _, people, chore_id = await _calendar_turn_chore(
+        make_user,
+        make_household,
+        make_chore,
+        make_occurrence,
+        open_slot=datetime(2026, 12, 7, tzinfo=UTC),
+    )
+    anna_id = people[0].id
+    client = await auth_client(people[0])
+    enabled = _turn_payload(people, current_assignee_id=anna_id, disabled=False)
+    await client.patch(f"/api/v1/chores/{chore_id}", json=enabled | {"start_date": "2026-12-07"})
+
+    resp = await client.patch(f"/api/v1/chores/{chore_id}", json=enabled)
+    assert resp.status_code == 200
+    assert await _open_slot(db_session, chore_id) == datetime(2026, 10, 5, tzinfo=UTC)
+    assert await _assignee(db_session, chore_id) == anna_id
+
+
+# --- undo stays allowed ------------------------------------------------------
+
+
+async def test_undo_is_allowed_on_a_disabled_chore(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    auth_client: AuthClient,
+) -> None:
+    # The decision NOT to refuse: correcting history is not work. Complete first while
+    # enabled (so the mechanism is live), then disable, then undo.
+    user = await make_user()
+    household = await make_household(members=[user])
+    chore = await make_chore(household=household, start_date=LONG_AGO, repeats=RepeatPeriod.daily)
+    client = await auth_client(user)
+    done = (await client.post(f"/api/v1/chores/{chore.id}/complete")).json()
+    await client.patch(f"/api/v1/chores/{chore.id}", json=_payload(disabled=True))
+
+    assert (await client.delete(f"/api/v1/completions/{done['id']}")).status_code == 204

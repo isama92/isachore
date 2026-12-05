@@ -181,7 +181,8 @@ export type Chore = {
   // means unpinned, and only `weekly` carries a value.
   weekdays: number[] | null
   // Parked: listed here and kept in Statistics, but never on Home or Unscheduled, and
-  // completing or skipping it is refused. Re-enabling restarts it from today.
+  // completing or skipping it is refused. Re-enabling an overdue one moves it on along its
+  // own schedule to today or its next due day. Optional on PATCH (omitted keeps it).
   disabled: boolean
   created_at: string
   // The household the chore belongs to (fixed at creation). Drives the list's

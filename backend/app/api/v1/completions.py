@@ -232,7 +232,10 @@ async def undo_completion(
     history row. A skip counts as a closure for "latest" here, because it really did close
     its slot and its successor really is the open row. Note that reopening rolls a rotating
     chore's turn back, so an organiser undoing a housemate's closure can move work between
-    people - deliberately, since fixing a mis-skip is the point."""
+    people - deliberately, since fixing a mis-skip is the point.
+
+    Allowed on a disabled chore too, unlike completing and skipping: taking back a mistaken
+    closure corrects the history rather than doing the chore."""
     # Scope to the households the caller belongs to at all, whatever their role: a done
     # occurrence outside it, or a missing id, is a 404. Plain membership rather than the
     # deputy scope because a helper reaches History for their own closures now, so a 404 on

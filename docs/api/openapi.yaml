@@ -3066,6 +3066,9 @@ paths:
         its slot and its successor really is the open row. Note that reopening rolls a rotating
         chore's turn back, so an organiser undoing a housemate's closure can move work between
         people - deliberately, since fixing a mis-skip is the point.
+
+        Allowed on a disabled chore too, unlike completing and skipping: taking back a mistaken
+        closure corrects the history rather than doing the chore.
       operationId: undo_completion_api_v1_completions__completion_id__delete
       security:
         - sessionCookie: []
@@ -4891,9 +4894,10 @@ components:
           type: array
           title: Tag Ids
         disabled:
-          type: boolean
+          anyOf:
+            - type: boolean
+            - type: 'null'
           title: Disabled
-          default: false
       type: object
       required:
         - title

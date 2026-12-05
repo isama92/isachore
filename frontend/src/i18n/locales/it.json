@@ -503,7 +503,7 @@
     "submit": "Salva modifiche",
     "disabled": "Disattivata",
     "disabledInfoLabel": "Informazioni sulla disattivazione",
-    "disabledInfo": "Una faccenda disattivata non compare più in Le mie faccende né in Faccende non pianificate e non può essere completata o saltata. Resta nella gestione faccende e il suo storico resta nelle Statistiche. Riattivandola, ripartirà da oggi."
+    "disabledInfo": "Una faccenda disattivata non compare più in Le mie faccende né in Faccende non pianificate e non può essere completata o saltata. Resta nella gestione faccende e il suo storico resta nelle Statistiche. Se è scaduta mentre era disattivata, riattivandola passerà alla prossima scadenza a partire da oggi, mantenendo la sua solita pianificazione."
   },
   "richText": {
     "toolbar": "Formattazione",

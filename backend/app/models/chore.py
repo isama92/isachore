@@ -115,8 +115,9 @@ class Chore(Base):
     # Parked: the chore stays in the management list and its history in Statistics, but it is
     # never offered as work - not on Home, not on Unscheduled, and completing or skipping it is
     # refused. Distinct from `deleted_at`, which hides it from management and stats too.
-    # Re-enabling re-seeds the open slot from today (see `_reconcile_open_occurrence`), so the
-    # open occurrence it keeps while parked is never read as a deadline.
+    # Re-enabling rolls an overdue open slot forward along its own grid to today or the next
+    # slot (see `_reconcile_open_occurrence`), so the occurrence it keeps while parked never
+    # comes back as a backlog.
     disabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Soft delete: NULL means active, a timestamp means the chore is deleted and
     # hidden from the list (mirrors households; recoverable only via the DB).

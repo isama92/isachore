@@ -269,6 +269,27 @@ def due_slots(
     return slots
 
 
+def first_slot_on_or_after(
+    slot: datetime, day: date, rule: RecurrenceRule, tz: ZoneInfo
+) -> datetime:
+    """`slot` itself when its local date is `day` or later, else the first slot of its own
+    chain that is. What re-enabling a disabled chore does to an overdue open slot: it comes
+    back on today's or the next slot, with no backlog, but on the grid it had.
+
+    Walking the chain rather than restarting at `day` is the point. Only a pinned weekly rule
+    has its phase in the rule; every other one carries it in the chain (see the module
+    docstring), so restarting at `day` would turn "bins on Monday" into whatever weekday the
+    chore was switched back on, a monthly chore on the 1st into one on the 5th, and shift an
+    every-2-weeks chore by a week, for good. Same loop shape as `advance_anchor`, so the cost
+    is the length of the gap over the step."""
+    if rule.repeats == RepeatPeriod.manual:
+        # No grid, so nothing is ever overdue: the slot only records availability.
+        return slot
+    while slot.astimezone(tz).date() < day:
+        slot = next_slot_after(slot, rule, tz)
+    return slot
+
+
 def first_occurrence(start_date: date, rule: RecurrenceRule, tz: ZoneInfo) -> datetime:
     """The first occurrence's due datetime: local midnight of the chore's start date in the
     household's zone, snapped forward to the first selected weekday (materialised as the

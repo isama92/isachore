@@ -251,8 +251,11 @@ class ChoreUpdate(BaseModel):
     clear_current_assignee: bool = False
     tag_ids: list[int] = Field(default_factory=list)
     # Park the chore (see the model). Update-only: a new chore, a clone included, always
-    # starts enabled. Re-enabling re-seeds the open slot from today.
-    disabled: bool = False
+    # starts enabled. Optional, unlike the rest of this full replace: None keeps the current
+    # value. The field arrived after token clients existed, so a client that predates it
+    # sends no value, and reading that as False would re-enable every disabled chore it edits
+    # (and roll its slot forward) behind the household's back.
+    disabled: bool | None = None
 
     @model_validator(mode="after")
     def _canonicalise_schedule(self) -> Self:
