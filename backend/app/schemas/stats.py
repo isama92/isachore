@@ -121,6 +121,9 @@ class StatsChoreOption(BaseModel):
 
     id: int
     title: str
+    # Parked chores stay pickable, since their history is why they were kept; the flag lets
+    # the picker mark them.
+    disabled: bool
     household_id: int
     household_name: str
 

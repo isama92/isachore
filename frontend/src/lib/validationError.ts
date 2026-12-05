@@ -88,6 +88,7 @@ const FIELD_NAMES = [
   'turn_length',
   'turns_follow_calendar',
   'repeat_interval',
+  'disabled',
   'weekdays',
   'name',
   'color',

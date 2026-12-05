@@ -370,6 +370,7 @@ def make_chore(db_session: AsyncSession) -> Callable[..., Awaitable[Chore]]:
         tags: list[Tag] | None = None,
         current_assignee: User | None = None,
         with_occurrence: bool = True,
+        disabled: bool = False,
     ) -> Chore:
         pool = assignees or []
         # The slot the first occurrence opens at. An unscheduled chore stores NO start date
@@ -388,6 +389,7 @@ def make_chore(db_session: AsyncSession) -> Callable[..., Awaitable[Chore]]:
             turns_follow_calendar=turns_follow_calendar,
             repeat_interval=repeat_interval,
             weekdays=weekdays,
+            disabled=disabled,
         )
         if pool:
             chore.assignees.extend(pool)

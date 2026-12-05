@@ -1191,7 +1191,8 @@ paths:
       summary: List Stats Chores
       description: |-
         The chores the per-chore charts can be asked about: active (not soft-deleted) chores,
-        scheduled and unscheduled alike, in the households where the caller is at least a deputy,
+        scheduled and unscheduled alike, disabled ones included (their history is the point of
+        keeping them), in the households where the caller is at least a deputy,
         the same scope as `GET /stats`. Optional `household_id` narrows to one of them; one the
         caller cannot see just yields an empty list, as everywhere on this page.
 
@@ -2557,6 +2558,14 @@ paths:
                 maxLength: 255
               - type: 'null'
             title: Title
+        - name: disabled
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: boolean
+              - type: 'null'
+            title: Disabled
       responses:
         '200':
           description: Successful Response
@@ -2775,7 +2784,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompletionRead'
         '400':
-          description: The completion credits somebody who is neither you nor one of the chore's assignees, or `backdate` was asked for on an unscheduled chore, which is never due and so has no due day to backdate to.
+          description: The completion credits somebody who is neither you nor one of the chore's assignees, `backdate` was asked for on an unscheduled chore, which is never due and so has no due day to backdate to, or the chore is disabled.
           content:
             application/json:
               schema:
@@ -2867,7 +2876,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompletionRead'
         '400':
-          description: The chore is unscheduled, so it is never due and there is nothing to skip, `count` asks for more occurrences than are due, or the skip is recorded against somebody who is neither you nor one of the chore's assignees.
+          description: The chore is unscheduled, so it is never due and there is nothing to skip, `count` asks for more occurrences than are due, the skip is recorded against somebody who is neither you nor one of the chore's assignees, or the chore is disabled.
           content:
             application/json:
               schema:
@@ -4609,6 +4618,9 @@ components:
               type: array
             - type: 'null'
           title: Weekdays
+        disabled:
+          type: boolean
+          title: Disabled
         created_at:
           type: string
           format: date-time
@@ -4643,6 +4655,7 @@ components:
         - turns_follow_calendar
         - repeat_interval
         - weekdays
+        - disabled
         - created_at
         - household
         - assignees
@@ -4728,6 +4741,9 @@ components:
               type: array
             - type: 'null'
           title: Weekdays
+        disabled:
+          type: boolean
+          title: Disabled
         created_at:
           type: string
           format: date-time
@@ -4764,6 +4780,7 @@ components:
         - turns_follow_calendar
         - repeat_interval
         - weekdays
+        - disabled
         - created_at
         - household
         - assignees
@@ -4873,6 +4890,10 @@ components:
             type: integer
           type: array
           title: Tag Ids
+        disabled:
+          type: boolean
+          title: Disabled
+          default: false
       type: object
       required:
         - title
@@ -6196,6 +6217,9 @@ components:
         title:
           type: string
           title: Title
+        disabled:
+          type: boolean
+          title: Disabled
         household_id:
           type: integer
           title: Household Id
@@ -6206,6 +6230,7 @@ components:
       required:
         - id
         - title
+        - disabled
         - household_id
         - household_name
       title: StatsChoreOption

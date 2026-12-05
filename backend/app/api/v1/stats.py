@@ -151,8 +151,11 @@ async def get_stats(
     # out of `status_breakdown`, `currently_overdue` AND `active_chores`, which all read the
     # same list - and it preserves the invariant that the three buckets sum to
     # `active_chores`, which excluding them from only the overdue count would have broken.
+    # Disabled chores drop out for the same reason and by the same single predicate: parked,
+    # their open occurrence is not a deadline. Their history below stays, like a deleted one's.
     open_filters = [
         Chore.deleted_at.is_(None),
+        Chore.disabled.is_(False),
         scope,
         Chore.repeats != RepeatPeriod.manual,
         ChoreOccurrence.status == OccurrenceStatus.open,
@@ -420,7 +423,8 @@ async def list_stats_chores(
     household_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> list[StatsChoreOption]:
     """The chores the per-chore charts can be asked about: active (not soft-deleted) chores,
-    scheduled and unscheduled alike, in the households where the caller is at least a deputy,
+    scheduled and unscheduled alike, disabled ones included (their history is the point of
+    keeping them), in the households where the caller is at least a deputy,
     the same scope as `GET /stats`. Optional `household_id` narrows to one of them; one the
     caller cannot see just yields an empty list, as everywhere on this page.
 
@@ -434,14 +438,16 @@ async def list_stats_chores(
         filters.append(Chore.household_id == household_id)
     rows = (
         await session.execute(
-            select(Chore.id, Chore.title, Household.id, Household.name)
+            select(Chore.id, Chore.title, Chore.disabled, Household.id, Household.name)
             .join(Household, Household.id == Chore.household_id)
             .where(*filters)
         )
     ).all()
     options = [
-        StatsChoreOption(id=cid, title=title, household_id=hid, household_name=name)
-        for cid, title, hid, name in rows
+        StatsChoreOption(
+            id=cid, title=title, disabled=disabled, household_id=hid, household_name=name
+        )
+        for cid, title, disabled, hid, name in rows
     ]
     return sorted(options, key=lambda o: (o.title.casefold(), o.household_name, o.id))
 

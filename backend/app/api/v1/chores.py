@@ -24,6 +24,7 @@ from app.core.chores import (
     due_status,
     end_of_local_day,
     first_occurrence,
+    local_day_bounds,
     next_occurrence_after,
     next_slot_after,
     slot_index,
@@ -416,6 +417,7 @@ async def _reconcile_open_occurrence(
     pool: list[User],
     *,
     was_unscheduled: bool,
+    reenabled: bool = False,
 ) -> None:
     """Bring the chore's open occurrence in line with an edit. `was_unscheduled` is the
     chore's period *before* the edit, which `update_chore` has already overwritten by the
@@ -432,6 +434,14 @@ async def _reconcile_open_occurrence(
 
     Either way the assignee is reconciled. An unscheduled chore has no start date, so its
     slot always stands.
+
+    `reenabled` (the edit turns a disabled chore back on) overrides both slot branches when
+    the open slot is overdue: it restarts on the first slot from today, or from `start_date`
+    if that is later. Snapping a stale slot would bring the chore back overdue by however long
+    it was off, with a skip backlog to match. A slot still today or ahead is not stale, so it
+    takes the usual branches: a chore parked for a day must not come back due early. The
+    revive path above does not look at `reenabled`; it is reached only by legacy rows and a
+    concurrent undo.
     """
     rule = rule_for(chore)
     tz = zone_for(chore)
@@ -505,7 +515,13 @@ async def _reconcile_open_occurrence(
     # No start date means unscheduled: there is nothing for the slot to follow and no grid
     # to snap it to, and the slot only records when the chore became available, so it stands
     # whatever else the edit changed.
-    if payload.start_date is not None:
+    now = clock.now()
+    today = now.astimezone(tz).date()
+    stale = occ.scheduled_for < local_day_bounds(now, tz)[0]
+    if payload.start_date is not None and reenabled and stale:
+        candidate = first_occurrence(max(payload.start_date, today), rule, tz)
+        occ.scheduled_for = await free_slot_from(session, chore.id, candidate, rule, tz)
+    elif payload.start_date is not None:
         candidate = (
             # Before any completion the open occurrence is the first one, so its due date must
             # follow a start_date edit (mirrors the old never-completed next_due behaviour).
@@ -618,6 +634,7 @@ async def list_chores(
     sort_dir: SortDir = "asc",
     household_id: Annotated[int | None, Query(ge=1)] = None,
     title: Annotated[str | None, Query(max_length=255)] = None,
+    disabled: bool | None = None,
 ) -> Page[ChoreListRead]:
     # This is the chores *management* list, so it is scoped to non-deleted chores in the
     # active households where the caller is an organiser - the ones they can actually act
@@ -625,13 +642,16 @@ async def list_chores(
     # chores stay fully visible on Home and Unscheduled, which is the intent: less data
     # rather than a 403, since the list spans every household at once. An optional
     # household_id narrows further (an id they cannot manage yields an empty page), and an
-    # optional title does a case-insensitive substring match.
+    # optional title does a case-insensitive substring match. Disabled chores are listed like
+    # any other unless `disabled` asks for one side only.
     filters = [
         Chore.deleted_at.is_(None),
         Chore.household_id.in_(member_household_ids(user.id, HouseholdRole.organiser)),
     ]
     if household_id is not None:
         filters.append(Chore.household_id == household_id)
+    if disabled is not None:
+        filters.append(Chore.disabled.is_(disabled))
     if title and title.strip():
         filters.append(Chore.title.ilike(f"%{escape_like(title.strip())}%"))
 
@@ -725,6 +745,7 @@ async def update_chore(
     # Read before the assignments below overwrite it: whether the open occurrence's slot sits
     # on a recurrence grid depends on the period the chore had, not the one it is getting.
     was_unscheduled = chore.repeats == RepeatPeriod.manual
+    reenabled = chore.disabled and not payload.disabled
     # Same reason, for the log: what the chore looked like before this edit. Diffed against a
     # second snapshot of the same object below rather than against the payload, so the
     # assignments right here stay the only place that maps one onto the other.
@@ -740,10 +761,11 @@ async def update_chore(
     chore.weekdays = payload.weekdays
     chore.assignees = assignees
     chore.tags = tags
+    chore.disabled = payload.disabled
     changed = changed_chore_fields(before, snapshot_chore(chore))
     # Must run after the recurrence fields are assigned: it builds the rule from the chore.
     await _reconcile_open_occurrence(
-        session, chore, payload, assignees, was_unscheduled=was_unscheduled
+        session, chore, payload, assignees, was_unscheduled=was_unscheduled, reenabled=reenabled
     )
     # Nothing moved, nothing to say: a resubmitted form is not an event. Staged BEFORE the
     # try, which is what makes the 409 path right for free - the rollback expunges this too,
@@ -1079,6 +1101,17 @@ async def _record_extra_skips(
     return slots[-1]
 
 
+def _refuse_disabled(chore: Chore, verb: Literal["complete", "skip"]) -> None:
+    """400 on a disabled chore. Home and Unscheduled never offer one, so this is for a stale
+    page or an API client; a closure would also move the slot that re-enabling resets anyway.
+    A property of the target, so it runs before anything about the request is checked."""
+    if chore.disabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"This chore is disabled. Enable it before you {verb} it.",
+        )
+
+
 def _credited_user_id(chore: Chore, user: User, requested: int | None) -> int:
     """Who the History credits for a completion or a skip. The caller may hand it to one of
     the chore's current assignees, but not to an arbitrary user; crediting yourself is always
@@ -1102,8 +1135,9 @@ def _credited_user_id(chore: Chore, user: User, requested: int | None) -> int:
         (
             status.HTTP_400_BAD_REQUEST,
             "The completion credits somebody who is neither you nor one of the "
-            "chore's assignees, or `backdate` was asked for on an unscheduled chore, "
-            "which is never due and so has no due day to backdate to.",
+            "chore's assignees, `backdate` was asked for on an unscheduled chore, "
+            "which is never due and so has no due day to backdate to, or the chore is "
+            "disabled.",
         ),
         (
             status.HTTP_404_NOT_FOUND,
@@ -1139,6 +1173,7 @@ async def complete_chore(
     successor advances one slot rather than jumping past everything that was missed, so a
     backlog is walked one completion at a time. Refused for an unscheduled chore, below."""
     chore = await _get_user_chore_or_404(session, user, chore_id)
+    _refuse_disabled(chore, "complete")
     if payload is not None and payload.backdate and chore.repeats == RepeatPeriod.manual:
         # Placed here, before the occurrence lookup and before the credit check, for the same
         # reason skip_chore's twin is: it is a property of the *target*, so every caller gets
@@ -1184,8 +1219,9 @@ async def complete_chore(
         (
             status.HTTP_400_BAD_REQUEST,
             "The chore is unscheduled, so it is never due and there is nothing to skip, "
-            "`count` asks for more occurrences than are due, or the skip is recorded "
-            "against somebody who is neither you nor one of the chore's assignees.",
+            "`count` asks for more occurrences than are due, the skip is recorded "
+            "against somebody who is neither you nor one of the chore's assignees, or the "
+            "chore is disabled.",
         ),
         (
             status.HTTP_404_NOT_FOUND,
@@ -1235,6 +1271,7 @@ async def skip_chore(
     the assignee is decided once (see `_close_occurrence`).
     """
     chore = await _get_user_chore_or_404(session, user, chore_id)
+    _refuse_disabled(chore, "skip")
     if chore.repeats == RepeatPeriod.manual:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

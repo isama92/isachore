@@ -47,6 +47,7 @@ CHORE_LOG_FIELDS = (
     "weekdays",
     "assignees",
     "tags",
+    "disabled",
 )
 
 
@@ -70,6 +71,7 @@ class ChoreSnapshot:
     weekdays: tuple[int, ...] | None
     assignees: frozenset[int]
     tags: frozenset[int]
+    disabled: bool
 
 
 def snapshot_chore(chore: Chore) -> ChoreSnapshot:
@@ -92,6 +94,7 @@ def snapshot_chore(chore: Chore) -> ChoreSnapshot:
         weekdays=tuple(chore.weekdays) if chore.weekdays else None,
         assignees=frozenset(u.id for u in chore.assignees),
         tags=frozenset(t.id for t in chore.tags),
+        disabled=chore.disabled,
     )
 
 

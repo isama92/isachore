@@ -84,7 +84,14 @@ export function ChoreSelect({ options, value, onChange, showHousehold, className
                     setOpen(false)
                   }}
                 >
-                  <span className="flex-1 truncate">{o.title}</span>
+                  <span className="flex-1 truncate">
+                    {o.title}
+                    {o.disabled && (
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        {t('statistics.perChore.disabled')}
+                      </span>
+                    )}
+                  </span>
                   {showHousehold && (
                     <span className="shrink-0 truncate text-xs text-muted-foreground">
                       {o.household_name}

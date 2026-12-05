@@ -9,10 +9,17 @@ import type { ChoreStatsData, StatsChoreOption, StatsRange } from '../../lib/typ
 const OPTIONS = /\/api\/v1\/stats\/chores(\?.*)?$/
 const DETAIL = /\/api\/v1\/stats\/chores\/\d+\?/
 
-const BINS: StatsChoreOption = { id: 4, title: 'Bins', household_id: 1, household_name: 'Flat' }
+const BINS: StatsChoreOption = {
+  id: 4,
+  title: 'Bins',
+  disabled: false,
+  household_id: 1,
+  household_name: 'Flat',
+}
 const DISHES: StatsChoreOption = {
   id: 5,
   title: 'Dishes',
+  disabled: false,
   household_id: 1,
   household_name: 'Flat',
 }
@@ -233,7 +240,7 @@ describe('ChoreStatsSection', () => {
     mockFetch([
       {
         path: OPTIONS,
-        body: [BINS, { id: 9, title: 'Bins', household_id: 2, household_name: 'Cabin' }],
+        body: [BINS, { ...BINS, id: 9, household_id: 2, household_name: 'Cabin' }],
       },
     ])
     const user = userEvent.setup({ pointerEventsCheck: 0 })
@@ -243,5 +250,15 @@ describe('ChoreStatsSection', () => {
     const options = await screen.findAllByRole('option')
     expect(within(options[0]).getByText('Flat')).toBeInTheDocument()
     expect(within(options[1]).getByText('Cabin')).toBeInTheDocument()
+  })
+
+  it('marks a disabled chore in the picker, and only that one', async () => {
+    mockFetch([{ path: OPTIONS, body: [BINS, { ...DISHES, disabled: true }] }])
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    renderWithProviders(<ChoreStatsSection range="30d" userId="" householdId="" />)
+
+    await user.click(await screen.findByRole('combobox', { name: 'Chore' }))
+    expect(await screen.findByRole('option', { name: /Dishes/ })).toHaveTextContent('(disabled)')
+    expect(screen.getByRole('option', { name: /Bins/ })).not.toHaveTextContent('(disabled)')
   })
 })

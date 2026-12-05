@@ -456,6 +456,8 @@ async def test_list_chore_row_carries_no_more_than_the_table_needs(
         "turns_follow_calendar",
         "repeat_interval",
         "weekdays",
+        # The management table badges and filters parked chores.
+        "disabled",
         "created_at",
         "household",
         "assignees",
