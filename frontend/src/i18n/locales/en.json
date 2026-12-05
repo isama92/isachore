@@ -503,7 +503,7 @@
     "submit": "Save changes",
     "disabled": "Disabled",
     "disabledInfoLabel": "About disabling a chore",
-    "disabledInfo": "A disabled chore no longer shows in My Chores or Unscheduled Chores and cannot be completed or skipped. It stays in the chores management list and its history stays in Statistics. Enabling it again restarts it from today."
+    "disabledInfo": "A disabled chore no longer shows in My Chores or Unscheduled Chores and cannot be completed or skipped. It stays in the chores management list and its history stays in Statistics. If it fell overdue while disabled, enabling it again moves it on to its next due day, from today, keeping its usual schedule."
   },
   "richText": {
     "toolbar": "Formatting",

@@ -439,22 +439,53 @@ What to keep straight:
   skips stay in every history figure, `most_skipped` included.
 - **Complete and skip refuse with a 400** (`_refuse_disabled`), before anything about the
   request is checked. Nothing offers the action, so this is for a stale page or an API client.
-- **Re-enabling restarts an overdue chore from today.** The chore keeps its open occurrence
-  while disabled, and nothing moves it, so by the time it comes back that slot can be months
-  stale. The off to on transition (`reenabled` in `update_chore`, read before the payload
-  overwrites the flag), when the open slot is before today's local midnight, re-seeds it at
-  `first_occurrence(max(start_date, today))`, through `free_slot_from` like every other
-  changed date, so it lands on the next pinned weekday and walks past a slot already done
-  today. "Today" is the household's (`local_day_bounds`), not UTC's.
-- **What does not re-seed.** A slot still today or ahead is not stale and takes the usual
-  branches, so a chore parked for a day does not come back due early. Nor does an unscheduled
-  chore (no grid), nor an edit that is not the transition (pinned by
+  **Undo is deliberately not refused**: taking back a mistaken tick corrects history rather
+  than doing work, and History offers it for any closure. It can reopen an old slot on a
+  disabled chore, which is harmless, since re-enabling rolls an overdue slot forward anyway.
+  Pinned by `test_undo_is_allowed_on_a_disabled_chore`.
+- **Re-enabling rolls an overdue chore forward along its own grid.** The chore keeps its open
+  occurrence while disabled, and nothing moves it, so by the time it comes back that slot can
+  be months stale. On the off to on transition (`reenabled` in `update_chore`, read before
+  the payload overwrites the flag) the slot is first chosen the way any edit chooses it, then
+  walked to the first slot on or after today (`first_slot_on_or_after`), then through
+  `free_slot_from`. So it comes back due today or next, with no skip backlog, and walks past
+  a slot already done today. "Today" is the household's, not UTC's.
+- **Walk, never restart.** An earlier version re-seeded at `first_occurrence(today)`, which
+  kept the phase only for pinned weekdays: every other rule carries its phase in the
+  occurrence chain (see `core/chores.py`'s module docstring), so "bins on Monday" switched
+  back on on a Saturday became a Saturday chore for good, a monthly chore on the 1st moved to
+  the 5th, and an every-2-weeks chore shifted by a week. Pinned by
+  `test_reenabling_keeps_the_chores_own_schedule`.
+- **What does not move.** A slot already today or ahead (a chore parked for a day, or a
+  future start date) is left where it is. So is an unscheduled chore (no grid), and every edit
+  that is not the transition (pinned by
   `test_an_edit_that_does_not_reenable_leaves_the_slot_alone`). The revive path, where the
   chore has no open occurrence at all, ignores the flag; only legacy rows and a concurrent
   undo reach it.
-- **Update-only.** `ChoreCreate` has no such field and the create page shows no checkbox, so a
-  clone of a disabled chore starts enabled. `ChoreUpdate` is a full replace, so the form
-  always resends the flag; a client that omits it re-enables the chore.
+- **Calendar turns pass while parked.** For `turns_follow_calendar`, a walk that crosses a
+  turn boundary hands over once (`_calendar_turn_assignee`), as a closure over the same span
+  would; several turns still hand over once, the existing product call. "As a closure would"
+  holds in four ways, each pinned in `test_chore_disabled.py`:
+  - **From whoever held the chore before the edit**, not from a replacement the reconcile
+    step just picked for a cleared or departed assignee, which moved the turn twice.
+  - **Forward only, from the parked slot.** An edit that moves the slot back (an earlier start
+    date) and lands before where the chore waited passes no turn.
+  - **Only under unchanged turn settings.** Switching calendar turns on or off, or resizing
+    them, in the re-enabling edit passes nothing: the parked weeks were never counted in them.
+  - **Not when the same edit chose the assignee.** A clear or a *different* id is a choice,
+    but the form resends whoever is shown, so an unchanged id is not.
+
+  Only re-enabling hands over; an ordinary edit that moves the slot across a boundary does not
+  (`test_an_ordinary_edit_never_hands_a_calendar_turn_over`).
+- **The walk jumps.** The start date is caller input, so `first_slot_on_or_after` jumps whole
+  cycles before walking rather than stepping from year 1 (~740k steps for a daily chore). It
+  must agree with a plain walk, which matters for months: above day 28 a step can clamp
+  (Jan 31 -> Feb 28 -> Mar 28), so it steps until the day is 28 or less before jumping.
+- **Update-only, and optional there.** `ChoreCreate` has no such field and the create page
+  shows no checkbox, so a clone of a disabled chore starts enabled. On `ChoreUpdate`, the one
+  optional field of a full replace: omitted (None) keeps the current value. It arrived after
+  token clients existed, and reading an omission as False would let any client that predates
+  it re-enable a chore, and roll its slot, just by renaming it. The form always sends it.
 - **Logged as a field change** (`changed_fields: ["disabled"]` on `chore_updated`), not as
   an action of its own.
 

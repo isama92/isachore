@@ -70,6 +70,8 @@ from zoneinfo import ZoneInfo
 from app.models import RepeatPeriod
 
 DAYS_IN_WEEK = 7
+# The highest day of the month every month has, so a month step from it never clamps.
+MAX_UNCLAMPED_DAY = 28
 
 # Upper bound on `interval`, mirrored by the schema layer's Field(le=...). Without one a
 # yearly rule can push `_add_months` past datetime's year range (a 500); below 1, a slot
@@ -267,6 +269,52 @@ def due_slots(
         slots.append(nxt)
         nxt = next_slot_after(nxt, rule, tz)
     return slots
+
+
+def first_slot_on_or_after(
+    slot: datetime, day: date, rule: RecurrenceRule, tz: ZoneInfo
+) -> datetime:
+    """`slot` itself when its local date is `day` or later, else the first slot of its own
+    chain that is. What re-enabling a disabled chore does to an overdue open slot: it comes
+    back on today's or the next slot, with no backlog, but on the grid it had.
+
+    Walking the chain rather than restarting at `day` is the point. Only a pinned weekly rule
+    has its phase in the rule; every other one carries it in the chain (see the module
+    docstring), so restarting at `day` would turn "bins on Monday" into whatever weekday the
+    chore was switched back on, a monthly chore on the 1st into one on the 5th, and shift an
+    every-2-weeks chore by a week, for good.
+
+    **The cost must not scale with the gap**, for the reason `slot_index` gives: `slot` can be
+    `first_occurrence` of a caller-chosen start date, and a daily walk from year 1 is ~740k
+    steps inside one request. So it jumps the whole cycles that fit before `day` (a floor, so
+    never past it) and walks only the rest:
+
+    - daily and weekly (pinned or not): a cycle is `interval` days or weeks, and a whole cycle
+      on from any slot is still a slot (the same fact `slot_index` relies on);
+    - monthly and yearly: whole steps of months, but only once the day of the month is 28 or
+      less. Above that a step can clamp (Jan 31 -> Feb 28 -> Mar 28), and one big jump would
+      skip the clamping and land on Mar 31, a different chain. Stepping until the day is low
+      enough takes a handful of steps for any chain that ever clamps; one that never does
+      (a 31st every 12 months) walks, at worst ~2k steps from year 1."""
+    local = slot.astimezone(tz)
+    if rule.repeats == RepeatPeriod.manual or local.date() >= day:
+        # Manual has no grid, so nothing is ever overdue: the slot only records availability.
+        return slot
+    match rule.repeats:
+        case RepeatPeriod.daily | RepeatPeriod.weekly:
+            span = rule.interval * (1 if rule.repeats == RepeatPeriod.daily else DAYS_IN_WEEK)
+            cycles = (day - local.date()).days // span
+            local += timedelta(days=cycles * span)
+        case _:  # monthly, yearly
+            step = rule.interval * (12 if rule.repeats == RepeatPeriod.yearly else 1)
+            while local.day > MAX_UNCLAMPED_DAY and local.date() < day:
+                local = next_slot_after(local, rule, tz)
+            months = (day.year - local.year) * 12 + day.month - local.month
+            # The target month or earlier; the walk below takes it the rest of the way.
+            local = _add_months(local, max(0, months // step) * step)
+    while local.date() < day:
+        local = next_slot_after(local, rule, tz)
+    return local
 
 
 def first_occurrence(start_date: date, rule: RecurrenceRule, tz: ZoneInfo) -> datetime:

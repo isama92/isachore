@@ -15,6 +15,7 @@ from app.core.chores import (
     due_status,
     end_of_local_day,
     first_occurrence,
+    first_slot_on_or_after,
     local_day_bounds,
     next_occurrence_after,
     next_slot_after,
@@ -941,3 +942,93 @@ def test_due_slots_is_empty_for_a_future_slot_and_for_manual() -> None:
     now = datetime(2026, 7, 20, 18, 0, tzinfo=UTC)
     assert due_slots(datetime(2026, 7, 21, tzinfo=UTC), now, DAILY, UTC_ZONE) == []
     assert due_slots(datetime(2026, 7, 1, tzinfo=UTC), now, MANUAL, UTC_ZONE) == []
+
+
+# --- first_slot_on_or_after: re-enabling a disabled chore ---------------------
+
+
+def _walked(slot: datetime, day: date, rule: RecurrenceRule, tz: ZoneInfo) -> datetime:
+    """The obvious definition, one step at a time: what the jump must agree with."""
+    while slot.astimezone(tz).date() < day:
+        slot = next_slot_after(slot, rule, tz)
+    return slot
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Europe/Amsterdam", "America/Santiago"])
+@pytest.mark.parametrize(
+    ("rule", "start"),
+    [
+        (RecurrenceRule.of(RepeatPeriod.daily), date(2024, 3, 2)),
+        (RecurrenceRule.of(RepeatPeriod.daily, 3), date(2024, 3, 2)),
+        (RecurrenceRule.of(RepeatPeriod.weekly), date(2024, 3, 4)),
+        (RecurrenceRule.of(RepeatPeriod.weekly, 2), date(2024, 3, 4)),
+        (RecurrenceRule.of(RepeatPeriod.weekly, 3, [TUE, FRI]), date(2024, 3, 5)),
+        (RecurrenceRule.of(RepeatPeriod.monthly), date(2024, 1, 31)),
+        (RecurrenceRule.of(RepeatPeriod.monthly, 2), date(2024, 1, 31)),
+        (RecurrenceRule.of(RepeatPeriod.monthly, 12), date(2024, 1, 31)),
+        (RecurrenceRule.of(RepeatPeriod.monthly, 5), date(2024, 3, 15)),
+        (RecurrenceRule.of(RepeatPeriod.yearly), date(2024, 2, 29)),
+    ],
+    ids=[
+        "daily",
+        "every-3-days",
+        "weekly",
+        "fortnightly",
+        "every-3-weeks-tue-fri",
+        "monthly-31st",
+        "bimonthly-31st",
+        "monthly-12-31st",
+        "every-5-months",
+        "yearly-29-feb",
+    ],
+)
+def test_first_slot_on_or_after_agrees_with_walking(
+    rule: RecurrenceRule, start: date, zone: str
+) -> None:
+    # The jump is an optimisation and must never pick a different chain: every target day
+    # over two and a half years, across DST changes and month-end clamping.
+    tz = ZoneInfo(zone)
+    slot = first_occurrence(start, rule, tz)
+    for offset in range(0, 900, 7):
+        day = start + timedelta(days=offset)
+        assert first_slot_on_or_after(slot, day, rule, tz) == _walked(slot, day, rule, tz), day
+
+
+def test_first_slot_on_or_after_leaves_a_slot_already_there() -> None:
+    slot = datetime(2026, 12, 12, tzinfo=UTC)
+    assert first_slot_on_or_after(slot, date(2026, 12, 5), DAILY, UTC_ZONE) is slot
+
+
+def test_first_slot_on_or_after_leaves_an_unscheduled_slot() -> None:
+    slot = datetime(2020, 1, 1, 9, tzinfo=UTC)
+    rule = RecurrenceRule.of(RepeatPeriod.manual)
+    assert first_slot_on_or_after(slot, date(2026, 12, 5), rule, UTC_ZONE) is slot
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        RecurrenceRule.of(RepeatPeriod.daily),
+        RecurrenceRule.of(RepeatPeriod.weekly, 1, [MON, WED, FRI]),
+        RecurrenceRule.of(RepeatPeriod.monthly),
+    ],
+    ids=["daily", "weekly-pinned", "monthly"],
+)
+def test_first_slot_on_or_after_does_not_walk_from_year_one(
+    rule: RecurrenceRule, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The start date is caller input: a walk from year 1 would be ~740k steps for a daily
+    # chore inside one request. Counted through the module attribute the helper calls.
+    calls = 0
+    real = chores_module.next_slot_after
+
+    def counting(*args: object) -> datetime:
+        nonlocal calls
+        calls += 1
+        return real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(chores_module, "next_slot_after", counting)
+    slot = first_occurrence(date(1, 1, 1), rule, UTC_ZONE)
+    result = first_slot_on_or_after(slot, date(2026, 12, 5), rule, UTC_ZONE)
+    assert result.date() >= date(2026, 12, 5)
+    assert calls <= 10
