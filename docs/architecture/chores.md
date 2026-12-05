@@ -464,10 +464,23 @@ What to keep straight:
   undo reach it.
 - **Calendar turns pass while parked.** For `turns_follow_calendar`, a walk that crosses a
   turn boundary hands over once (`_calendar_turn_assignee`), as a closure over the same span
-  would; several turns still hand over once, the existing product call. Not when the same edit
-  chose the assignee: a clear or a *different* id is a choice, but the form resends whoever is
-  shown, so an unchanged id is not. Only re-enabling hands over; an ordinary edit that moves
-  the slot across a boundary does not (`test_an_ordinary_edit_never_hands_a_calendar_turn_over`).
+  would; several turns still hand over once, the existing product call. "As a closure would"
+  holds in four ways, each pinned in `test_chore_disabled.py`:
+  - **From whoever held the chore before the edit**, not from a replacement the reconcile
+    step just picked for a cleared or departed assignee, which moved the turn twice.
+  - **Forward only, from the parked slot.** An edit that moves the slot back (an earlier start
+    date) and lands before where the chore waited passes no turn.
+  - **Only under unchanged turn settings.** Switching calendar turns on or off, or resizing
+    them, in the re-enabling edit passes nothing: the parked weeks were never counted in them.
+  - **Not when the same edit chose the assignee.** A clear or a *different* id is a choice,
+    but the form resends whoever is shown, so an unchanged id is not.
+
+  Only re-enabling hands over; an ordinary edit that moves the slot across a boundary does not
+  (`test_an_ordinary_edit_never_hands_a_calendar_turn_over`).
+- **The walk jumps.** The start date is caller input, so `first_slot_on_or_after` jumps whole
+  cycles before walking rather than stepping from year 1 (~740k steps for a daily chore). It
+  must agree with a plain walk, which matters for months: above day 28 a step can clamp
+  (Jan 31 -> Feb 28 -> Mar 28), so it steps until the day is 28 or less before jumping.
 - **Update-only, and optional there.** `ChoreCreate` has no such field and the create page
   shows no checkbox, so a clone of a disabled chore starts enabled. On `ChoreUpdate`, the one
   optional field of a full replace: omitted (None) keeps the current value. It arrived after

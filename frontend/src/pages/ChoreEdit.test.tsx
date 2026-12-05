@@ -379,14 +379,14 @@ describe('ChoreEdit', () => {
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
     await screen.findByText('chores-list')
-    // Sent false rather than omitted: an omission would read the same to the API today, but
-    // the form should say what the user chose.
+    // Sent false rather than omitted, and it has to be: the API reads an omitted flag as
+    // "keep the current value", so leaving it out would leave the chore disabled.
     expect(patchBody(fetchMock)).toHaveProperty('disabled', false)
   })
 
   it('resends an untouched disabled chore as still disabled', async () => {
-    // ChoreUpdate is a full replace, so a title edit that dropped the flag would re-enable
-    // the chore (and restart it from today) behind the user's back.
+    // The API would keep the flag if it were omitted, but the form sends it explicitly anyway,
+    // so the request always says what the checkbox shows rather than leaning on a default.
     const parked = { ...savedChore, disabled: true }
     const fetchMock = mockFetch([
       { path: '/api/v1/chores/7', method: 'GET', body: parked },

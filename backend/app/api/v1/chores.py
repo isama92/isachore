@@ -418,6 +418,7 @@ async def _reconcile_open_occurrence(
     *,
     was_unscheduled: bool,
     reenabled: bool = False,
+    turns_kept: bool = False,
 ) -> None:
     """Bring the chore's open occurrence in line with an edit. `was_unscheduled` is the
     chore's period *before* the edit, which `update_chore` has already overwritten by the
@@ -441,8 +442,9 @@ async def _reconcile_open_occurrence(
     with no skip backlog, and on the weekday or day of the month it always had. A slot already
     today or ahead, including a future `start_date`, is left where it is. For a calendar-turn
     chore whose roll crosses a turn boundary the turn hands over once, as a closure over the
-    same span would. The revive path above does not look at `reenabled`; it is reached only by
-    legacy rows and a concurrent undo.
+    same span would; `turns_kept` says the chore already counted turns that way, with the same
+    length, before this edit, which the handover needs (see below). The revive path above does
+    not look at `reenabled`; it is reached only by legacy rows and a concurrent undo.
     """
     rule = rule_for(chore)
     tz = zone_for(chore)
@@ -536,31 +538,45 @@ async def _reconcile_open_occurrence(
             # rule accepts any datetime, because its phase lives in the occurrence chain.
             else snap_to_slot(occ.scheduled_for, rule, tz)
         )
+        parked_slot = occ.scheduled_for
         if reenabled:
             today = clock.now().astimezone(tz).date()
             candidate = first_slot_on_or_after(candidate, today, rule, tz)
         # Both candidates can land on a slot this chore has already completed, which
         # `free_slot_from` is what keeps off a `done` row - see its docstring for why neither
         # is safe to assign blind.
-        parked_slot = occ.scheduled_for
         occ.scheduled_for = await free_slot_from(session, chore.id, candidate, rule, tz)
         # A calendar turn is a span of the calendar, so the weeks a chore spent parked pass
         # turns like any other weeks: hand over once if the roll crossed a boundary, exactly as
-        # a closure over the same span would (`_calendar_turn_assignee`). Not when this edit
-        # chose the assignee itself. The edit form resends whoever is shown, so an unchanged
-        # id is not a choice; a different one, or a clear, is.
+        # a closure over the same span would. Four things keep that "exactly":
+        #
+        # - Forward only, from the slot the chore was parked on. If this edit moved the slot
+        #   back (an earlier start date) and the roll lands before where it waited, no time
+        #   passed for it, so nothing is handed over; `crosses_turn` compares turn numbers
+        #   with `!=` and on its own read that backwards move as a turn going by. A slot the
+        #   edit moved forward needs no rule of its own: `slot_index` floors anything before
+        #   the new start date to turn 0, so turns are counted from where the household now
+        #   says the chore starts.
+        # - Only under turns the chore already had (`turns_kept`). The parked weeks were never
+        #   counted in turns the household has only just switched on or resized.
+        # - From whoever held the chore before this edit (`held_assignee_id`), not from
+        #   `occ.assignee_id`. The block above may already have filled a cleared or departed
+        #   assignee from the strategy, and handing over from that pick moved the turn twice;
+        #   a closure hands over from the row as it stood, which this now does too.
+        # - Not when this edit chose the assignee itself. The edit form resends whoever is
+        #   shown, so an unchanged id is not a choice; a different one, or a clear, is.
         assignee_chosen = payload.clear_current_assignee or (
             explicit is not None and explicit.id != held_assignee_id
         )
-        if reenabled and chore.turns_follow_calendar and not assignee_chosen:
-            turn_over = crosses_turn(
+        if reenabled and turns_kept and chore.turns_follow_calendar and not assignee_chosen:
+            turn_over = candidate > parked_slot and crosses_turn(
                 slot_index(payload.start_date, parked_slot, rule, tz),
-                slot_index(payload.start_date, occ.scheduled_for, rule, tz),
+                slot_index(payload.start_date, candidate, rule, tz),
                 chore.turn_length,
             )
             if turn_over:
                 nxt = await _calendar_turn_assignee(
-                    session, chore, occ.assignee_id, pool, turn_over=True
+                    session, chore, held_assignee_id, pool, turn_over=True
                 )
                 occ.assignee_id = nxt.id if nxt is not None else None
 
@@ -786,7 +802,13 @@ async def update_chore(
     changed = changed_chore_fields(before, snapshot_chore(chore))
     # Must run after the recurrence fields are assigned: it builds the rule from the chore.
     await _reconcile_open_occurrence(
-        session, chore, payload, assignees, was_unscheduled=was_unscheduled, reenabled=reenabled
+        session,
+        chore,
+        payload,
+        assignees,
+        was_unscheduled=was_unscheduled,
+        reenabled=reenabled,
+        turns_kept=before.turns_follow_calendar and before.turn_length == chore.turn_length,
     )
     # Nothing moved, nothing to say: a resubmitted form is not an event. Staged BEFORE the
     # try, which is what makes the 409 path right for free - the rollback expunges this too,
