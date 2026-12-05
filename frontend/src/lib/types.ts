@@ -180,6 +180,9 @@ export type Chore = {
   // starts at Sunday: index a Monday-first array instead of calling it). null
   // means unpinned, and only `weekly` carries a value.
   weekdays: number[] | null
+  // Parked: listed here and kept in Statistics, but never on Home or Unscheduled, and
+  // completing or skipping it is refused. Re-enabling restarts it from today.
+  disabled: boolean
   created_at: string
   // The household the chore belongs to (fixed at creation). Drives the list's
   // household column/filter and the edit form's read-only household.
@@ -262,6 +265,7 @@ export const LOG_FIELDS = [
   'weekdays',
   'assignees',
   'tags',
+  'disabled',
 ] as const
 export type LogField = (typeof LOG_FIELDS)[number]
 
@@ -340,6 +344,8 @@ export type StatsData = {
 export type StatsChoreOption = {
   id: number
   title: string
+  // Parked chores stay pickable for their history; the picker marks them.
+  disabled: boolean
   household_id: number
   household_name: string
 }

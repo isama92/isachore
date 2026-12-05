@@ -74,7 +74,8 @@
       "status": "Status",
       "language": "Language",
       "theme": "Theme",
-      "accent_color": "Accent colour"
+      "accent_color": "Accent colour",
+      "disabled": "Disabled"
     }
   },
   "table": {
@@ -284,8 +285,13 @@
     "filters": {
       "householdLabel": "Household",
       "householdAll": "All households",
-      "titlePlaceholder": "Filter by title"
-    }
+      "titlePlaceholder": "Filter by title",
+      "statusLabel": "Status",
+      "statusAll": "All statuses",
+      "statusEnabled": "Enabled",
+      "statusDisabled": "Disabled"
+    },
+    "disabledBadge": "Disabled"
   },
   "history": {
     "title": "History",
@@ -390,7 +396,8 @@
       "done": "Completed",
       "skipped": "Skipped",
       "others": "Others",
-      "noActivity": "Nobody completed or skipped this chore in this period."
+      "noActivity": "Nobody completed or skipped this chore in this period.",
+      "disabled": "(disabled)"
     }
   },
   "logs": {
@@ -428,7 +435,8 @@
       "repeat_interval": "Repeat every",
       "weekdays": "On these days",
       "assignees": "Assignees",
-      "tags": "Tags"
+      "tags": "Tags",
+      "disabled": "Disabled"
     },
     "filters": {
       "actionLabel": "Action",
@@ -492,7 +500,10 @@
     "notFound": "This chore could not be found.",
     "updated": "Chore updated",
     "updateError": "Could not update the chore",
-    "submit": "Save changes"
+    "submit": "Save changes",
+    "disabled": "Disabled",
+    "disabledInfoLabel": "About disabling a chore",
+    "disabledInfo": "A disabled chore no longer shows in My Chores or Unscheduled Chores and cannot be completed or skipped. It stays in the chores management list and its history stays in Statistics. Enabling it again restarts it from today."
   },
   "richText": {
     "toolbar": "Formatting",

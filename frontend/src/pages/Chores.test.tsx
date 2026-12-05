@@ -504,6 +504,60 @@ describe('Chores', () => {
     expect(screen.queryByRole('combobox', { name: 'Household' })).not.toBeInTheDocument()
   })
 
+  it('badges a disabled chore, and only that one', async () => {
+    stubFetch({
+      chores: [
+        makeChoreRow({ id: 7, title: 'Water the plants', disabled: true }),
+        makeChoreRow({ id: 8, title: 'Bins' }),
+      ],
+    })
+    renderWithProviders(<Chores />, { authValue: { user: me } })
+
+    const parked = (await screen.findByText('Water the plants')).closest('tr')!
+    expect(within(parked).getByText('Disabled')).toBeInTheDocument()
+    const live = screen.getByText('Bins').closest('tr')!
+    expect(within(live).queryByText('Disabled')).not.toBeInTheDocument()
+  })
+
+  it('filters by status and pushes the choice into the query', async () => {
+    const fetchMock = stubFetch({ chores: [makeChoreRow({ id: 7, title: 'Scrub the tub' })] })
+    renderWithProviders(<Chores />, { authValue: { user: me } })
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+
+    await screen.findByText('Scrub the tub')
+    // Shown even with a single household: it filters on the chore, not on the household.
+    expect(lastChoresGet(fetchMock)).not.toContain('disabled=')
+    await user.click(screen.getByRole('combobox', { name: 'Status' }))
+    await user.click(await screen.findByRole('option', { name: 'Disabled' }))
+    await waitFor(() => expect(lastChoresGet(fetchMock)).toContain('disabled=true'))
+
+    await user.click(screen.getByRole('combobox', { name: 'Status' }))
+    await user.click(await screen.findByRole('option', { name: 'Enabled' }))
+    await waitFor(() => expect(lastChoresGet(fetchMock)).toContain('disabled=false'))
+
+    await user.click(screen.getByRole('combobox', { name: 'Status' }))
+    await user.click(await screen.findByRole('option', { name: 'All statuses' }))
+    await waitFor(() => expect(lastChoresGet(fetchMock)).not.toContain('disabled='))
+  })
+
+  it('drops a remembered status the filter does not know', async () => {
+    localStorage.setItem(
+      'isachore-table-chores',
+      JSON.stringify({
+        pageSize: 10,
+        sortBy: 'created_at',
+        sortDir: 'desc',
+        filters: { household_id: '', title: '', disabled: 'maybe' },
+      }),
+    )
+    const fetchMock = stubFetch({ chores: [makeChoreRow({ id: 7, title: 'Scrub the tub' })] })
+    renderWithProviders(<Chores />, { authValue: { user: me } })
+
+    await screen.findByText('Scrub the tub')
+    await waitFor(() => expect(lastChoresGet(fetchMock)).not.toContain('disabled='))
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveTextContent('All statuses')
+  })
+
   it('filters by title (debounced) and pushes the term into the query', async () => {
     const fetchMock = stubFetch({
       chores: [makeChoreRow({ id: 7, title: 'Scrub the tub' })],

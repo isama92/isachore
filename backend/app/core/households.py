@@ -143,9 +143,14 @@ def chore_scope(user_id: int, household_id: int | None) -> list[ColumnElement[bo
 
     Deliberately takes no `min_role`: both views are open to every role, since completing a
     chore is the one thing a helper is for. Do not add one - these two views are the work
-    itself, so narrowing this narrows what a helper is there to do."""
+    itself, so narrowing this narrows what a helper is there to do.
+
+    Disabled chores are out of scope here: they are parked, so nobody is asked to do them. The
+    management list and Statistics build their own filters and keep them, except that
+    Statistics drops them from its live snapshot by its own predicate."""
     scope = [
         Chore.deleted_at.is_(None),
+        Chore.disabled.is_(False),
         Chore.household_id.in_(member_household_ids(user_id)),
     ]
     if household_id is not None:

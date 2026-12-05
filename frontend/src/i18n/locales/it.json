@@ -74,7 +74,8 @@
       "status": "Stato",
       "language": "Lingua",
       "theme": "Tema",
-      "accent_color": "Colore d'accento"
+      "accent_color": "Colore d'accento",
+      "disabled": "Disattivata"
     }
   },
   "table": {
@@ -284,8 +285,13 @@
     "filters": {
       "householdLabel": "Nucleo domestico",
       "householdAll": "Tutti i nuclei domestici",
-      "titlePlaceholder": "Filtra per titolo"
-    }
+      "titlePlaceholder": "Filtra per titolo",
+      "statusLabel": "Stato",
+      "statusAll": "Tutti gli stati",
+      "statusEnabled": "Attive",
+      "statusDisabled": "Disattivate"
+    },
+    "disabledBadge": "Disattivata"
   },
   "history": {
     "title": "Cronologia",
@@ -390,7 +396,8 @@
       "done": "Completate",
       "skipped": "Saltate",
       "others": "Altri",
-      "noActivity": "Nessuno ha completato o saltato questa faccenda in questo periodo."
+      "noActivity": "Nessuno ha completato o saltato questa faccenda in questo periodo.",
+      "disabled": "(disattivata)"
     }
   },
   "logs": {
@@ -428,7 +435,8 @@
       "repeat_interval": "Ripeti ogni",
       "weekdays": "Nei giorni",
       "assignees": "Assegnatari",
-      "tags": "Etichette"
+      "tags": "Etichette",
+      "disabled": "Disattivata"
     },
     "filters": {
       "actionLabel": "Azione",
@@ -492,7 +500,10 @@
     "notFound": "Impossibile trovare questa faccenda.",
     "updated": "Faccenda aggiornata",
     "updateError": "Impossibile aggiornare la faccenda",
-    "submit": "Salva modifiche"
+    "submit": "Salva modifiche",
+    "disabled": "Disattivata",
+    "disabledInfoLabel": "Informazioni sulla disattivazione",
+    "disabledInfo": "Una faccenda disattivata non compare più in Le mie faccende né in Faccende non pianificate e non può essere completata o saltata. Resta nella gestione faccende e il suo storico resta nelle Statistiche. Riattivandola, ripartirà da oggi."
   },
   "richText": {
     "toolbar": "Formattazione",

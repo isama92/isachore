@@ -109,6 +109,7 @@ export function makeChore(overrides: Partial<Chore> = {}): Chore {
     turns_follow_calendar: false,
     repeat_interval: 1,
     weekdays: null,
+    disabled: false,
     created_at: '2026-07-01T00:00:00Z',
     household: { id: 1, name: 'Test Household', timezone: 'UTC' },
     assignees: [],

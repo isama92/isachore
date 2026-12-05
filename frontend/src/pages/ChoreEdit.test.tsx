@@ -348,6 +348,60 @@ describe('ChoreEdit', () => {
     expect(screen.queryByText(/Applies to the current turn/)).not.toBeInTheDocument()
   })
 
+  it('disables a chore from the checkbox at the bottom of the form', async () => {
+    const fetchMock = editMocks()
+    renderEdit()
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+
+    const box = await screen.findByRole('checkbox', { name: 'Disabled' })
+    expect(box).not.toBeChecked()
+    await user.click(box)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await screen.findByText('chores-list')
+    expect(patchBody(fetchMock)).toMatchObject({ disabled: true })
+  })
+
+  it('pre-fills a disabled chore and re-enables it', async () => {
+    const parked = { ...savedChore, disabled: true }
+    const fetchMock = mockFetch([
+      { path: '/api/v1/chores/7', method: 'GET', body: parked },
+      { path: MEMBERS, method: 'GET', body: page([]) },
+      { path: TAGS, method: 'GET', body: page([]) },
+      { path: '/api/v1/chores/7', method: 'PATCH', body: savedChore },
+    ])
+    renderEdit()
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+
+    const box = await screen.findByRole('checkbox', { name: 'Disabled' })
+    expect(box).toBeChecked()
+    await user.click(box)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await screen.findByText('chores-list')
+    // Sent false rather than omitted: an omission would read the same to the API today, but
+    // the form should say what the user chose.
+    expect(patchBody(fetchMock)).toHaveProperty('disabled', false)
+  })
+
+  it('resends an untouched disabled chore as still disabled', async () => {
+    // ChoreUpdate is a full replace, so a title edit that dropped the flag would re-enable
+    // the chore (and restart it from today) behind the user's back.
+    const parked = { ...savedChore, disabled: true }
+    const fetchMock = mockFetch([
+      { path: '/api/v1/chores/7', method: 'GET', body: parked },
+      { path: MEMBERS, method: 'GET', body: page([]) },
+      { path: TAGS, method: 'GET', body: page([]) },
+      { path: '/api/v1/chores/7', method: 'PATCH', body: parked },
+    ])
+    renderEdit()
+
+    await screen.findByDisplayValue('Scrub the tub')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('chores-list')
+    expect(patchBody(fetchMock)).toHaveProperty('disabled', true)
+  })
+
   it('saves changes with a PATCH that omits the household, then navigates', async () => {
     const fetchMock = editMocks()
     renderEdit()

@@ -127,6 +127,8 @@ class ChoreReadBase(BaseModel):
     # present None as "derived from the start date".
     repeat_interval: int
     weekdays: list[int] | None
+    # Parked: listed here and kept in Statistics, but never offered as work.
+    disabled: bool
     created_at: datetime
     household: ChoreHouseholdRead
     # The full pool of people the chore can rotate between, in the data-minimised member
@@ -248,6 +250,9 @@ class ChoreUpdate(BaseModel):
     # two different messages and each needs its own way to be said.
     clear_current_assignee: bool = False
     tag_ids: list[int] = Field(default_factory=list)
+    # Park the chore (see the model). Update-only: a new chore, a clone included, always
+    # starts enabled. Re-enabling re-seeds the open slot from today.
+    disabled: bool = False
 
     @model_validator(mode="after")
     def _canonicalise_schedule(self) -> Self:

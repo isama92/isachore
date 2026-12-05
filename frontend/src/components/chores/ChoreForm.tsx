@@ -70,6 +70,9 @@ export type ChoreFormValues = {
   // field's comment in backend/app/schemas/chore.py for why the two cannot be merged.
   clear_current_assignee: boolean
   tag_ids: number[]
+  // Parked: hidden from Home and Unscheduled, kept in management and Statistics. Optional
+  // because only the edit page offers it (see allowDisable); a new chore always starts enabled.
+  disabled?: boolean
 }
 
 // The API-ready payload (minus household_id, which the create page owns and the
@@ -92,6 +95,8 @@ export type ChoreSubmit = {
   current_assignee_id: number | null
   clear_current_assignee: boolean
   tag_ids: number[]
+  // Only present where the form offers the checkbox (edit); POST /chores has no such field.
+  disabled?: boolean
 }
 
 type Props = {
@@ -122,6 +127,9 @@ type Props = {
   // page offers it: edit does, because moving a chore off whoever is stuck with it
   // is the point; create does not, so a random chore's first assignee stays random.
   allowAssigneeOverride?: boolean
+  // Offer the "Disabled" checkbox. Edit only: disabling is about an existing chore that is no
+  // longer needed, and the create endpoint always makes an enabled one.
+  allowDisable?: boolean
   // Must navigate away on success: the form only clears its saving state on
   // error, so a successful submit is expected to unmount the form.
   onSubmit: (values: ChoreSubmit) => Promise<void>
@@ -138,6 +146,7 @@ export function ChoreForm({
   errorMessage,
   header,
   allowAssigneeOverride = false,
+  allowDisable = false,
   onSubmit,
 }: Props) {
   const { t } = useTranslation()
@@ -244,6 +253,7 @@ export function ChoreForm({
         // pool is unassigned anyway.
         clear_current_assignee: canPickAssignee && values.clear_current_assignee,
         tag_ids: selectedTags,
+        ...(allowDisable && { disabled: values.disabled === true }),
       })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : errorMessage)
@@ -552,6 +562,23 @@ export function ChoreForm({
           />
         )}
       </div>
+
+      {allowDisable && (
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <Checkbox
+              checked={values.disabled === true}
+              onCheckedChange={(checked) =>
+                setValues((v) => ({ ...v, disabled: checked === true }))
+              }
+            />
+            {t('choreEdit.disabled')}
+          </label>
+          <InfoHint label={t('choreEdit.disabledInfoLabel')}>
+            {t('choreEdit.disabledInfo')}
+          </InfoHint>
+        </div>
+      )}
 
       {error && <p className="text-[13px] font-bold text-danger">{error}</p>}
 

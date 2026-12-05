@@ -112,6 +112,12 @@ class Chore(Base):
     # Note the SQLAlchemy footgun: in-place mutation of an ARRAY value is not change
     # tracked. Every write path here assigns a whole new list, so it does not bite.
     weekdays: Mapped[list[int] | None] = mapped_column(ARRAY(SmallInteger), default=None)
+    # Parked: the chore stays in the management list and its history in Statistics, but it is
+    # never offered as work - not on Home, not on Unscheduled, and completing or skipping it is
+    # refused. Distinct from `deleted_at`, which hides it from management and stats too.
+    # Re-enabling re-seeds the open slot from today (see `_reconcile_open_occurrence`), so the
+    # open occurrence it keeps while parked is never read as a deadline.
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Soft delete: NULL means active, a timestamp means the chore is deleted and
     # hidden from the list (mirrors households; recoverable only via the DB).
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

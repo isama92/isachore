@@ -36,7 +36,14 @@ import {
 } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
-type ChoreFilters = { household_id: string; title: string }
+// `disabled` is '' (all), 'true' or 'false', sent as the API's optional boolean filter.
+type ChoreFilters = { household_id: string; title: string; disabled: string }
+
+const STATUS_FILTERS = ['false', 'true'] as const
+
+function isStatusFilter(value: string): value is (typeof STATUS_FILTERS)[number] {
+  return (STATUS_FILTERS as readonly string[]).includes(value)
+}
 
 // Radix Selects can't hold an empty value, so "All households" uses a sentinel
 // that maps back to an omitted household_id filter.
@@ -52,7 +59,7 @@ export default function Chores() {
       sortBy: 'created_at',
       sortDir: 'desc',
       pageSize: 10,
-      filters: { household_id: '', title: '' },
+      filters: { household_id: '', title: '', disabled: '' },
     },
   })
 
@@ -92,6 +99,14 @@ export default function Chores() {
     setFilterRef.current = table.setFilter
     filtersRef.current = table.filters
   })
+
+  // A remembered status the tuple does not know (a hand-edited URL or stored setting) would
+  // 422 every load behind a Select that cannot show it, so drop it back to "all".
+  const statusFilter = table.filters.disabled
+  const statusKnown = statusFilter === '' || isStatusFilter(statusFilter)
+  useEffect(() => {
+    if (!statusKnown) setFilterRef.current('disabled', '')
+  }, [statusKnown])
 
   useEffect(() => {
     const id = setTimeout(() => setFilterRef.current('title', titleInput.trim()), 300)
@@ -309,7 +324,12 @@ export default function Chores() {
     {
       accessorKey: 'title',
       header: t('chores.headers.title'),
-      cell: ({ row }) => <span className="font-semibold">{row.original.title}</span>,
+      cell: ({ row }) => (
+        <span className="flex items-center gap-2">
+          <span className="font-semibold">{row.original.title}</span>
+          {row.original.disabled && <Badge variant="outline">{t('chores.disabledBadge')}</Badge>}
+        </span>
+      ),
     },
     {
       id: 'household',
@@ -440,6 +460,19 @@ export default function Chores() {
               </SelectContent>
             </Select>
           )}
+          <Select
+            value={statusKnown && statusFilter !== '' ? statusFilter : ALL}
+            onValueChange={(v) => table.setFilter('disabled', v === ALL ? '' : v)}
+          >
+            <SelectTrigger className="sm:w-44" aria-label={t('chores.filters.statusLabel')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>{t('chores.filters.statusAll')}</SelectItem>
+              <SelectItem value="false">{t('chores.filters.statusEnabled')}</SelectItem>
+              <SelectItem value="true">{t('chores.filters.statusDisabled')}</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         <DataTable

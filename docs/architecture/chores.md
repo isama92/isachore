@@ -420,6 +420,44 @@ and "the open slot is later than every done slot" is no longer true.
    recomputes the same occupied slot. "Did it today, parked it as unscheduled, later put it
    back on a schedule" is enough to hit it, because the form pre-fills today's date.
 
+## Disabled chores
+
+`chores.disabled`, the "Disabled" checkbox at the bottom of the edit form. It is for a chore
+the household has stopped doing for now ("water the plants" with no plants left) but wants to
+keep, both for later and for its history. Unlike a soft delete it stays on the management list
+(with a badge and an Enabled / Disabled / All filter) and in Statistics.
+
+What to keep straight:
+
+- **Hidden from the work views through `chore_scope` alone.** Home (its progress bar
+  included) and Unscheduled both build on it, so the one predicate there covers both. The
+  management list, the stats picker and the per-chore stats build their own filters and so
+  keep disabled chores; that is the point, not an omission.
+- **Statistics split like a soft delete.** The live snapshot (`currently_overdue`,
+  `status_breakdown`, `active_chores`) drops them by the same single predicate in
+  `open_filters`, which keeps the three buckets summing to `active_chores`. Completions and
+  skips stay in every history figure, `most_skipped` included.
+- **Complete and skip refuse with a 400** (`_refuse_disabled`), before anything about the
+  request is checked. Nothing offers the action, so this is for a stale page or an API client.
+- **Re-enabling restarts an overdue chore from today.** The chore keeps its open occurrence
+  while disabled, and nothing moves it, so by the time it comes back that slot can be months
+  stale. The off to on transition (`reenabled` in `update_chore`, read before the payload
+  overwrites the flag), when the open slot is before today's local midnight, re-seeds it at
+  `first_occurrence(max(start_date, today))`, through `free_slot_from` like every other
+  changed date, so it lands on the next pinned weekday and walks past a slot already done
+  today. "Today" is the household's (`local_day_bounds`), not UTC's.
+- **What does not re-seed.** A slot still today or ahead is not stale and takes the usual
+  branches, so a chore parked for a day does not come back due early. Nor does an unscheduled
+  chore (no grid), nor an edit that is not the transition (pinned by
+  `test_an_edit_that_does_not_reenable_leaves_the_slot_alone`). The revive path, where the
+  chore has no open occurrence at all, ignores the flag; only legacy rows and a concurrent
+  undo reach it.
+- **Update-only.** `ChoreCreate` has no such field and the create page shows no checkbox, so a
+  clone of a disabled chore starts enabled. `ChoreUpdate` is a full replace, so the form
+  always resends the flag; a client that omits it re-enables the chore.
+- **Logged as a field change** (`changed_fields: ["disabled"]` on `chore_updated`), not as
+  an action of its own.
+
 ## Rich text descriptions
 
 `chores.description` is sanitised HTML in a `Text` column, authored in Tiptap v3.

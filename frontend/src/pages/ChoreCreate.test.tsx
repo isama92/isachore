@@ -143,6 +143,19 @@ describe('ChoreCreate', () => {
     expect(postBody(fetchMock)).toMatchObject({ title: 'Scrub the tub', household_id: 1 })
   })
 
+  it('offers no Disabled checkbox and sends no flag', async () => {
+    // A new chore always starts enabled; POST /chores has no such field.
+    const fetchMock = singleHouseholdMocks()
+    withRoutes()
+
+    await userEvent.type(await screen.findByLabelText('Title'), 'Scrub the tub')
+    expect(screen.queryByRole('checkbox', { name: 'Disabled' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Add chore' }))
+
+    await screen.findByText('chores-list')
+    expect(postBody(fetchMock)).not.toHaveProperty('disabled')
+  })
+
   it('creates a chore with the selected assignees and tags, then navigates', async () => {
     const fetchMock = singleHouseholdMocks()
     withRoutes()

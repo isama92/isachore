@@ -108,6 +108,7 @@ export default function ChoreEdit() {
             // distinction this flag exists to draw against current_assignee_id.
             clear_current_assignee: chore.current_assignee === null && chore.assignees.length > 0,
             tag_ids: chore.tags.map((tag) => tag.id),
+            disabled: chore.disabled,
           }}
           submitLabel={t('choreEdit.submit')}
           cancelTo={routes.chores.list}
@@ -116,6 +117,7 @@ export default function ChoreEdit() {
           // makes sense, whatever the strategy. Create leaves the auto strategies to
           // pick their own first assignee.
           allowAssigneeOverride
+          allowDisable
           header={
             <div className="flex flex-col gap-1.5">
               <Label>{t('choreCreate.household')}</Label>
