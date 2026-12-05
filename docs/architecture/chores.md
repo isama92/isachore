@@ -205,6 +205,38 @@ What to keep straight:
   value on edit. The UI label is "Skips use up the turn", explained behind an `InfoHint` icon.
   It used to read "Ignore skipped", which said the opposite of what the option does.
 
+## The start date window
+
+A start date may be set at most a year either side of the household's today
+(`MAX_START_DATE_YEARS`, `start_date_window` in `core/chores.py`; mirrored by the form's
+calendar through `startDateWindow` in `lib/chores.ts`). Outside it, create and edit answer 400.
+
+Why a bound at all: the first open occurrence sits on the start date, and everything that
+handles an overdue chore pays once per missed slot. `due_slots` runs on every Home load for
+`due_count`, `advance_anchor` on every completion, and a skip with no body writes one history
+row per due slot. From a start date in year 1 a daily chore was ~740k of each: half a second of
+CPU per Home load and ~740k rows from one skip. At the other end a start date in year 9999 has
+no next slot (`OverflowError`, a 500 on the first completion). With the window, a backlog only
+grows as real time passes, like any neglected chore.
+
+What to keep straight:
+
+- **Today is the household's**, as everywhere a start date is read: in Kiritimati the window
+  starts a day later than in UTC for 14 hours of every UTC day.
+- **Only a date being set is checked.** Edit is a full replace and the form resends the stored
+  date on every save, so the check runs only when `start_date` changes (including unscheduled
+  to scheduled, None to a date). A chore whose date is already outside the window, a row from
+  before the bound, saves unchanged; the form keeps that one date selectable through
+  `keptStartDate`. Moving it to another date outside the window is refused.
+- **A date outside the window is never submitted by the form.** The calendar greys out and
+  stops navigating past the window. A cloned chore's old date, or a household switch that moved
+  the window, falls back to today rather than to a guaranteed 400.
+- **A handler check, not a schema one**, because "today" needs the household's zone, which the
+  payload does not carry. That is also why it is a 400 rather than a 422.
+- **The walks stay as they are.** `first_slot_on_or_after` and `slot_index` were already made
+  constant-time for any start date, and they stay so, because rows from before the bound can
+  still have one.
+
 ## Skipping several occurrences
 
 `SkipChoreRequest.count`, and `due_count` on every Home row. A chore ignored for a week has

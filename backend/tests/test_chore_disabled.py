@@ -993,14 +993,15 @@ async def test_reenabling_from_an_ancient_start_date_is_cheap(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The start date is caller input. A never-done daily chore re-enabled from year 1 must
-    # land on today without stepping ~740k slots (the step count is pinned in
-    # test_chores_core; this is the endpoint end of it).
+    # A start date can no longer be *set* outside a year of today, but one a chore already has
+    # is kept however old (a row from before the bound), and the edit resends it unchanged. A
+    # never-done daily chore re-enabled from year 1 must land on today without stepping ~740k
+    # slots (the step count is pinned in test_chores_core; this is the endpoint end of it).
     monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
     user = await make_user()
     household = await make_household(members=[user])
     chore = await make_chore(
-        household=household, start_date=LONG_AGO, repeats=RepeatPeriod.daily, disabled=True
+        household=household, start_date=date(1, 1, 1), repeats=RepeatPeriod.daily, disabled=True
     )
     client = await auth_client(user)
 

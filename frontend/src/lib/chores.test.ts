@@ -5,6 +5,7 @@ import {
   formatDate,
   repeatLabel,
   repeatOptions,
+  startDateWindow,
   todayISO,
   weekdayKeys,
 } from './chores'
@@ -121,5 +122,19 @@ describe('todayISO with an unformattable zone', () => {
     // Reached from ChoreForm, so a throw here takes out the create/edit page.
     expect(() => todayISO('localtime')).not.toThrow()
     expect(todayISO('localtime')).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
+})
+
+describe('startDateWindow', () => {
+  it('is a calendar year either side of today', () => {
+    expect(startDateWindow('2026-12-05')).toEqual({ first: '2025-12-05', last: '2027-12-05' })
+  })
+
+  it('clamps 29 February to the 28th, like the backend', () => {
+    expect(startDateWindow('2028-02-29')).toEqual({ first: '2027-02-28', last: '2029-02-28' })
+  })
+
+  it('pads the year, so the strings still compare in date order', () => {
+    expect(startDateWindow('0002-03-01')).toEqual({ first: '0001-03-01', last: '0003-03-01' })
   })
 })

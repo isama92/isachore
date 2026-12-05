@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
@@ -29,6 +29,7 @@ from app.core.chores import (
     next_slot_after,
     slot_index,
     snap_to_slot,
+    start_date_window,
 )
 from app.core.household_log import changed_chore_fields, record_log_entry, snapshot_chore
 from app.core.households import (
@@ -581,6 +582,21 @@ async def _reconcile_open_occurrence(
                 occ.assignee_id = nxt.id if nxt is not None else None
 
 
+def _refuse_start_date_out_of_range(start_date: date | None, timezone: str) -> None:
+    """400 for a start date more than `MAX_START_DATE_YEARS` from the household's today, on
+    either side (`start_date_window` says why there is a bound at all). An unscheduled chore
+    has no start date, so nothing to check. In the handler rather than the schema because
+    "today" needs the household's zone, which the payload does not carry."""
+    if start_date is None:
+        return
+    first, last = start_date_window(clock.now().astimezone(household_zone(timezone)).date())
+    if not first <= start_date <= last:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"The start date must be between {first.isoformat()} and {last.isoformat()}.",
+        )
+
+
 @router.post(
     "",
     response_model=ChoreRead,
@@ -591,7 +607,8 @@ async def _reconcile_open_occurrence(
             status.HTTP_400_BAD_REQUEST,
             "An assignee, a tag or the named current assignee does not belong where "
             "it must: assignees and tags have to be from the chore's own household, "
-            "and the current assignee has to be one of the chore's assignees.",
+            "and the current assignee has to be one of the chore's assignees. Or the "
+            "start date is more than a year before or after the household's today.",
         ),
         (
             status.HTTP_404_NOT_FOUND,
@@ -603,6 +620,7 @@ async def create_chore(
     payload: ChoreCreate, user: ApiUser, session: SessionDep, impersonator: Impersonator
 ) -> Chore:
     household = await _resolve_household_or_404(session, user, payload.household_id)
+    _refuse_start_date_out_of_range(payload.start_date, household.timezone)
     assignees = await _resolve_assignees(session, household, payload.assignee_ids)
     tags = await _resolve_tags(session, household, payload.tag_ids)
     chore = Chore(
@@ -752,7 +770,9 @@ async def get_chore(chore_id: int, user: ApiUser, session: SessionDep) -> Chore:
             status.HTTP_400_BAD_REQUEST,
             "An assignee, a tag or the named current assignee does not belong where "
             "it must: assignees and tags have to be from the chore's own household, "
-            "and the current assignee has to be one of the chore's assignees.",
+            "and the current assignee has to be one of the chore's assignees. Or the "
+            "start date changed to a day more than a year before or after the "
+            "household's today; an unchanged one is kept however old it is.",
         ),
         (
             status.HTTP_404_NOT_FOUND,
@@ -774,6 +794,11 @@ async def update_chore(
     impersonator: Impersonator,
 ) -> Chore:
     chore = await _managed_chore_or_error(session, user, chore_id)
+    if payload.start_date != chore.start_date:
+        # Only a date being changed. The form resends the stored one on every save (a full
+        # replace), so checking it unconditionally would lock every chore older than the
+        # window out of being edited at all.
+        _refuse_start_date_out_of_range(payload.start_date, chore.household.timezone)
     # The household is fixed at creation; re-validate assignees/tags against it.
     assignees = await _resolve_assignees(session, chore.household, payload.assignee_ids)
     tags = await _resolve_tags(session, chore.household, payload.tag_ids)

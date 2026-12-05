@@ -14,11 +14,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.api.v1 import auth as auth_module
+from app.api.v1 import chores as chores_api
 from app.core import oidc as oidc_core
 from app.core import security
 from app.core.api_tokens import new_api_token
 from app.core.assignment import initial_assignee
 from app.core.chores import RecurrenceRule, first_occurrence
+from app.core.chores import start_date_window as core_start_date_window
 from app.core.config import settings
 from app.core.households import add_member, household_zone
 from app.core.security import generate_token, hash_token
@@ -207,6 +209,24 @@ def smtp(monkeypatch: pytest.MonkeyPatch) -> list:
 
     monkeypatch.setattr("aiosmtplib.send", _fake_send)
     return sent
+
+
+@pytest.fixture(autouse=True)
+def _open_start_date_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hermetic default: any start date is accepted, whatever today is.
+
+    The real window is a year either side of the *real* today, and most of the suite runs
+    against the real clock with fixed dates (`"2026-07-16"` in many payloads). Left on, every
+    such create or edit would start failing a year after its date, a failure that says nothing
+    about what the test is for. Tests of the window opt in via the `start_date_window` fixture,
+    which runs after this one and puts the real helper back."""
+    monkeypatch.setattr(chores_api, "start_date_window", lambda _today: (date.min, date.max))
+
+
+@pytest.fixture
+def start_date_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enforce the real start date window (see `_open_start_date_window`)."""
+    monkeypatch.setattr(chores_api, "start_date_window", core_start_date_window)
 
 
 @pytest.fixture(autouse=True)

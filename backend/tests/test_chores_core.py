@@ -21,6 +21,7 @@ from app.core.chores import (
     next_slot_after,
     slot_index,
     snap_to_slot,
+    start_date_window,
 )
 from app.models import RepeatPeriod
 
@@ -1032,3 +1033,19 @@ def test_first_slot_on_or_after_does_not_walk_from_year_one(
     result = first_slot_on_or_after(slot, date(2026, 12, 5), rule, UTC_ZONE)
     assert result.date() >= date(2026, 12, 5)
     assert calls <= 10
+
+
+@pytest.mark.parametrize(
+    ("today", "window"),
+    [
+        (date(2026, 12, 5), (date(2025, 12, 5), date(2027, 12, 5))),
+        # 29 Feb has no twin a year either side: it clamps, like a yearly chore does.
+        (date(2028, 2, 29), (date(2027, 2, 28), date(2029, 2, 28))),
+        (date(2026, 1, 1), (date(2025, 1, 1), date(2027, 1, 1))),
+    ],
+    ids=["ordinary-day", "leap-day", "new-year"],
+)
+def test_start_date_window_is_a_calendar_year_either_side(
+    today: date, window: tuple[date, date]
+) -> None:
+    assert start_date_window(today) == window

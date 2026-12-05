@@ -93,6 +93,28 @@ export function todayISO(timeZone?: string): string {
   return `${part('year')}-${part('month')}-${part('day')}`
 }
 
+// How many years either side of the household's today a start date may be set. Mirrors
+// MAX_START_DATE_YEARS in backend/app/core/chores.py, which refuses anything outside with a
+// 400: every overdue walk and "skip all" costs one step or one row per missed slot, so a
+// start date far in the past is a huge backlog the moment the chore exists.
+export const MAX_START_DATE_YEARS = 1
+
+// The first and last start date a chore may be given, inclusive, as "YYYY-MM-DD", around
+// `today` (the household's, from `todayISO`). Plain string arithmetic on the calendar date,
+// never a `Date`, which would bring the viewer's zone back in. 29 Feb clamps to 28 Feb, as
+// the backend's `start_date_window` does.
+export function startDateWindow(today: string): { first: string; last: string } {
+  const [year, month, day] = today.split('-').map(Number)
+  const shifted = (years: number) => {
+    const y = year + years
+    // Day 0 of the next month is the last day of this one.
+    const lastDay = new Date(Date.UTC(y, month, 0)).getUTCDate()
+    const pad = (n: number, width: number) => String(n).padStart(width, '0')
+    return `${pad(y, 4)}-${pad(month, 2)}-${pad(Math.min(day, lastDay), 2)}`
+  }
+  return { first: shifted(-MAX_START_DATE_YEARS), last: shifted(MAX_START_DATE_YEARS) }
+}
+
 // Local (timezone-safe) formatting of an ISO date-only string like "2026-07-16",
 // in the active language's locale (en -> en-GB, it -> it-IT).
 export function formatDate(iso: string): string {

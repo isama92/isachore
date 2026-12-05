@@ -9,6 +9,7 @@ import {
   assignmentOptions,
   formatDate,
   repeatOptions,
+  startDateWindow,
   todayISO,
 } from '@/lib/chores'
 import type { AssignmentType, HouseholdMember, RepeatPeriod, Tag } from '@/lib/types'
@@ -112,7 +113,8 @@ type Props = {
   // The one case it does not follow is a date the form was *given*: cloning a scheduled chore
   // carries that chore's start date, and switching household then keeps it. Deliberate - the date
   // came from the thing being cloned rather than from a default - and it reads as such on screen,
-  // since the field shows exactly the date it will submit.
+  // since the field shows exactly the date it will submit. A given date outside the window
+  // (`startDateWindow`) is not kept, though: the API would refuse it, so it falls back to today.
   timezone?: string
   initial: ChoreFormValues
   submitLabel: string
@@ -130,6 +132,10 @@ type Props = {
   // Offer the "Disabled" checkbox. Edit only: disabling is about an existing chore that is no
   // longer needed, and the create endpoint always makes an enabled one.
   allowDisable?: boolean
+  // The start date the chore already has (edit only). The API holds a start date to a window
+  // around today only when it changes, so the stored one stays valid and selectable however
+  // old it is; without this, every chore older than the window would lose its date on save.
+  keptStartDate?: string | null
   // Must navigate away on success: the form only clears its saving state on
   // error, so a successful submit is expected to unmount the form.
   onSubmit: (values: ChoreSubmit) => Promise<void>
@@ -147,6 +153,7 @@ export function ChoreForm({
   header,
   allowAssigneeOverride = false,
   allowDisable = false,
+  keptStartDate = null,
   onSubmit,
 }: Props) {
   const { t } = useTranslation()
@@ -185,10 +192,18 @@ export function ChoreForm({
   // the period select's refill branch, since an empty value now resolves on its own.
   // `todayISO` constructs an `Intl.DateTimeFormat`, and this runs on every keystroke in the form
   // otherwise; the deps are exactly what it reads.
-  const startDate = useMemo(
-    () => values.start_date || todayISO(timezone),
-    [values.start_date, timezone],
-  )
+  //
+  // A date outside the window the API accepts (`startDateWindow`) also resolves to today, unless
+  // it is the chore's own stored date. The calendar cannot pick one, so this is only ever a
+  // cloned chore's old date, or a household switch that moved the window.
+  const { today, startWindow } = useMemo(() => {
+    const now = todayISO(timezone)
+    return { today: now, startWindow: startDateWindow(now) }
+  }, [timezone])
+  const allowedStartDate = (iso: string) =>
+    iso === keptStartDate || (iso >= startWindow.first && iso <= startWindow.last)
+  const startDate =
+    values.start_date && allowedStartDate(values.start_date) ? values.start_date : today
 
   const isManual = values.assignment_type === 'manual'
   const currentAssigneeId =
@@ -538,6 +553,21 @@ export function ChoreForm({
                 mode="single"
                 required
                 selected={new Date(`${startDate}T00:00:00`)}
+                // Open on the chosen date's month, not today's: a kept date can be years back.
+                defaultMonth={new Date(`${startDate}T00:00:00`)}
+                // Navigation stops at the window, widened to reach the kept date if it is
+                // outside; days the API would refuse are greyed out within those months.
+                startMonth={
+                  new Date(
+                    `${keptStartDate && keptStartDate < startWindow.first ? keptStartDate : startWindow.first}T00:00:00`,
+                  )
+                }
+                endMonth={
+                  new Date(
+                    `${keptStartDate && keptStartDate > startWindow.last ? keptStartDate : startWindow.last}T00:00:00`,
+                  )
+                }
+                disabled={(d) => !allowedStartDate(format(d, 'yyyy-MM-dd'))}
                 onSelect={(d) => {
                   if (d) setValues({ ...values, start_date: format(d, 'yyyy-MM-dd') })
                   setDateOpen(false)
