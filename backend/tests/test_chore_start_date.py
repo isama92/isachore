@@ -12,11 +12,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
-from app.models import Chore, Household, RepeatPeriod, User
+from app.models import Chore, ChoreOccurrence, Household, OccurrenceStatus, RepeatPeriod, User
 
 MakeUser = Callable[..., Awaitable[User]]
 MakeHousehold = Callable[..., Awaitable[Household]]
 MakeChore = Callable[..., Awaitable[Chore]]
+MakeOccurrence = Callable[..., Awaitable[ChoreOccurrence]]
 AuthClient = Callable[[User], Awaitable[AsyncClient]]
 
 # Today is 5 Dec 2026 in UTC, so the window is 5 Dec 2025 to 5 Dec 2027.
@@ -197,6 +198,59 @@ async def test_edit_refuses_changing_the_start_date_to_one_outside_the_window(
     after = (await client.get(f"/api/v1/chores/{chore.id}")).json()
     assert after["title"] == "Clean the bathroom"
     assert after["start_date"] == stored.isoformat()
+
+
+async def test_rescheduling_a_never_completed_chore_holds_its_kept_date_to_the_window(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    auth_client: AuthClient,
+) -> None:
+    # The date is unchanged, but a never-closed chore restarts from it under the new rule, so
+    # keeping it would bring the backlog back: yearly from 2020 is a handful of slots, daily
+    # is thousands (from year 1, ~740k).
+    user = await make_user()
+    household = await make_household(members=[user])
+    chore = await make_chore(household=household, start_date=OLD, repeats=RepeatPeriod.yearly)
+    client = await auth_client(user)
+
+    resp = await client.patch(
+        f"/api/v1/chores/{chore.id}", json=_payload(start_date=OLD.isoformat(), repeats="daily")
+    )
+    assert resp.status_code == 400
+    assert (await client.get(f"/api/v1/chores/{chore.id}")).json()["repeats"] == "yearly"
+
+
+async def test_rescheduling_a_chore_with_history_keeps_its_old_date(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    make_occurrence: MakeOccurrence,
+    auth_client: AuthClient,
+) -> None:
+    # The decision NOT to check: with a closure behind it the open slot is only snapped, never
+    # restarted from the start date, so refusing would make an old chore unschedulable for no
+    # gain. A skip counts as a closure here, as everywhere the chain is structural.
+    user = await make_user()
+    household = await make_household(members=[user])
+    chore = await make_chore(household=household, start_date=OLD, repeats=RepeatPeriod.yearly)
+    await make_occurrence(
+        chore=chore,
+        scheduled_for=datetime(2026, 1, 1, tzinfo=UTC),
+        status=OccurrenceStatus.done,
+        completed_by=user,
+        completed_at=datetime(2026, 1, 1, 9, 0, tzinfo=UTC),
+        skipped=True,
+    )
+    client = await auth_client(user)
+
+    resp = await client.patch(
+        f"/api/v1/chores/{chore.id}",
+        json=_payload(start_date=OLD.isoformat(), repeats="weekly", repeat_interval=2),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["repeats"] == "weekly"
+    assert resp.json()["start_date"] == OLD.isoformat()
 
 
 async def test_edit_accepts_moving_an_old_start_date_into_the_window(

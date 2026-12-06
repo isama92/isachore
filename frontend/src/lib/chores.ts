@@ -107,8 +107,11 @@ export function startDateWindow(today: string): { first: string; last: string } 
   const [year, month, day] = today.split('-').map(Number)
   const shifted = (years: number) => {
     const y = year + years
-    // Day 0 of the next month is the last day of this one.
-    const lastDay = new Date(Date.UTC(y, month, 0)).getUTCDate()
+    // Day 0 of the next month is the last day of this one. `setUTCFullYear` rather than
+    // `Date.UTC`, which reads years 0 to 99 as 1900 to 1999.
+    const probe = new Date(0)
+    probe.setUTCFullYear(y, month, 0)
+    const lastDay = probe.getUTCDate()
     const pad = (n: number, width: number) => String(n).padStart(width, '0')
     return `${pad(y, 4)}-${pad(month, 2)}-${pad(Math.min(day, lastDay), 2)}`
   }

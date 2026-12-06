@@ -228,9 +228,17 @@ What to keep straight:
   to scheduled, None to a date). A chore whose date is already outside the window, a row from
   before the bound, saves unchanged; the form keeps that one date selectable through
   `keptStartDate`. Moving it to another date outside the window is refused.
+- **Except when the schedule changes on a chore never closed** (`_sets_start_date`). That
+  chore's open slot is re-seeded from `first_occurrence(start_date)` under the new rule, so an
+  old date kept as it was would come back as a fresh backlog: yearly from year 1 switched to
+  daily is ~740k slots. With a closure behind it (a skip counts) the slot is only snapped, at
+  most six days, so an old chore with history can still be rescheduled. The form does not know
+  whether a chore has history, so this case surfaces as the API's 400.
 - **A date outside the window is never submitted by the form.** The calendar greys out and
   stops navigating past the window. A cloned chore's old date, or a household switch that moved
-  the window, falls back to today rather than to a guaranteed 400.
+  the window, falls back to today rather than to a guaranteed 400. For a clone the create page
+  says so, next to its notes about dropped assignees and tags, because a weekly chore cloned
+  from a Monday would otherwise start on another weekday unnoticed.
 - **A handler check, not a schema one**, because "today" needs the household's zone, which the
   payload does not carry. That is also why it is a 400 rather than a 422.
 - **The walks stay as they are.** `first_slot_on_or_after` and `slot_index` were already made
@@ -494,6 +502,11 @@ What to keep straight:
   `test_an_edit_that_does_not_reenable_leaves_the_slot_alone`). The revive path, where the
   chore has no open occurrence at all, ignores the flag; only legacy rows and a concurrent
   undo reach it.
+- **A rolled slot stays rolled.** A chore never closed re-seeds its open slot from its start
+  date on an edit, but only one that re-dates it: its start date or schedule changes
+  (`_redates`). Re-enabling is the one thing that moves such a slot off its start date without
+  a closure, so re-seeding on every edit, as it once did, put a renamed chore straight back on
+  the backlog the roll had cleared.
 - **Calendar turns pass while parked.** For `turns_follow_calendar`, a walk that crosses a
   turn boundary hands over once (`_calendar_turn_assignee`), as a closure over the same span
   would; several turns still hand over once, the existing product call. "As a closure would"

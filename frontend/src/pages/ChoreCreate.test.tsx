@@ -718,6 +718,8 @@ describe('ChoreCreate', () => {
     expect(within(assigneeTrigger).getByText('Jo Ng')).toBeInTheDocument()
     // Same household as the source, so nothing is dropped and no note shows.
     expect(screen.queryByText(/were not added/)).not.toBeInTheDocument()
+    // Its start date is inside the window, so it is kept and nothing says otherwise.
+    expect(screen.queryByText(/replaced with today/)).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Add chore' }))
 
@@ -759,14 +761,18 @@ describe('ChoreCreate', () => {
     },
   )
 
-  it('starts a clone with a start date outside the window on today instead', async () => {
+  it('starts a clone with a start date outside the window on today instead, and says so', async () => {
     // The API refuses a start date more than a year from today, so carrying the source chore's
-    // old date would make the clone fail on submit.
+    // old date would make the clone fail on submit. Replacing it silently could move a weekly
+    // chore to another weekday unnoticed, hence the note.
     const fetchMock = singleHouseholdMocks()
     withRoutes(cloneState({ start_date: '2019-06-01' }))
     const user = userEvent.setup({ pointerEventsCheck: 0 })
 
     await screen.findByLabelText('Title')
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      `The original start date, ${formatDate('2019-06-01')}, is more than a year from today, so it was replaced with today.`,
+    )
     expect(screen.getByRole('button', { name: /Start date/ })).toHaveTextContent(
       formatDate(todayISO(makeHousehold().timezone)),
     )
