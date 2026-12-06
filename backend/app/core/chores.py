@@ -78,6 +78,14 @@ MAX_UNCLAMPED_DAY = 28
 # walk would never advance.
 MAX_INTERVAL = 365
 
+# How far from the household's today a start date may be set, either way. Every walk over
+# missed slots (`due_slots` on Home, `advance_anchor` on a completion, one skipped row per
+# slot on "skip all") costs one step per slot between the open occurrence and today, and the
+# first open occurrence sits on the start date. Unbounded, a daily chore started in year 1
+# is ~740k steps on every Home load and ~740k rows on one skip; and a start in year 9999 has
+# no next slot at all (`OverflowError`, a 500). See `start_date_window`.
+MAX_START_DATE_YEARS = 1
+
 
 class DueStatus(StrEnum):
     """Where a chore's next occurrence falls relative to today, as the chore's household
@@ -143,14 +151,27 @@ class RecurrenceRule:
         return self.repeats == RepeatPeriod.weekly and bool(self.weekdays)
 
 
-def _add_months(dt: datetime, months: int) -> datetime:
+def _add_months[T: (date, datetime)](dt: T, months: int) -> T:
     """Add whole months, clamping the day to the target month's length and
-    preserving the time-of-day and tzinfo (Jan 31 + 1mo -> Feb 28/29)."""
+    preserving, for a datetime, the time-of-day and tzinfo (Jan 31 + 1mo -> Feb 28/29)."""
     month_index = dt.month - 1 + months
     year = dt.year + month_index // 12
     month = month_index % 12 + 1
     day = min(dt.day, monthrange(year, month)[1])
     return dt.replace(year=year, month=month, day=day)
+
+
+def start_date_window(today: date) -> tuple[date, date]:
+    """The first and last start date a chore may be given, inclusive, as `MAX_START_DATE_YEARS`
+    on either side of `today`, which must be the household's local today: the start date is a
+    day in the household's calendar (see `first_occurrence`), so UTC's today would shift the
+    window by a day for a zone far from Greenwich. Whole calendar years, so 29 Feb clamps to
+    28 Feb rather than raising, the same clamping a yearly chore gets.
+
+    Only a start date being *set* is held to it. A chore keeps the date it already has, even
+    one this window has since moved past (see `update_chore`)."""
+    months = 12 * MAX_START_DATE_YEARS
+    return _add_months(today, -months), _add_months(today, months)
 
 
 def _weekly_step(weekday: int, rule: RecurrenceRule) -> int:

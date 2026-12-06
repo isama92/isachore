@@ -916,10 +916,11 @@ async def test_reenabling_with_an_earlier_start_date_passes_no_turn(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Never done, parked on 7 Dec (turn 9 from 5 Oct). The re-enabling edit re-seeds it at
-    # 5 Oct, which rolls to 5 Dec (turn 8). The slot went backwards and the chore never
-    # waited past 7 Dec, so no turn passed: Anna keeps it. Measuring from the parked slot
-    # (9 vs 8) or from the re-seeded one (0 vs 8) both read turns that never went by.
+    # Never done, parked on 7 Dec. The re-enabling edit moves the start date a week earlier,
+    # to Mon 28 Sep, so it re-seeds there, which rolls to 5 Dec (turn 9 from 28 Sep; the
+    # parked slot is turn 10). The slot went backwards and the chore never waited past 7 Dec,
+    # so no turn passed: Anna keeps it. Measuring from the parked slot (10 vs 9) or from the
+    # re-seeded one (0 vs 9) both read turns that never went by.
     monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
     _, people, chore_id = await _calendar_turn_chore(
         make_user,
@@ -933,7 +934,8 @@ async def test_reenabling_with_an_earlier_start_date_passes_no_turn(
 
     resp = await client.patch(
         f"/api/v1/chores/{chore_id}",
-        json=_turn_payload(people, current_assignee_id=anna_id, disabled=False),
+        json=_turn_payload(people, current_assignee_id=anna_id, disabled=False)
+        | {"start_date": "2026-09-28"},
     )
     assert resp.status_code == 200
     assert await _open_slot(db_session, chore_id) == datetime(2026, 12, 5, tzinfo=UTC)
@@ -993,19 +995,21 @@ async def test_reenabling_from_an_ancient_start_date_is_cheap(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The start date is caller input. A never-done daily chore re-enabled from year 1 must
-    # land on today without stepping ~740k slots (the step count is pinned in
-    # test_chores_core; this is the endpoint end of it).
+    # A start date can no longer be *set* outside a year of today, but one a chore already has
+    # is kept however old (a row from before the bound), and the edit resends it unchanged. A
+    # never-done daily chore re-enabled from 1900 must land on today without stepping ~46k
+    # slots (the step count is pinned in test_chores_core; this is the endpoint end of it).
+    # Not year 1: a slot that early cannot be converted between zones in Python at all.
     monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
     user = await make_user()
     household = await make_household(members=[user])
     chore = await make_chore(
-        household=household, start_date=LONG_AGO, repeats=RepeatPeriod.daily, disabled=True
+        household=household, start_date=date(1900, 1, 1), repeats=RepeatPeriod.daily, disabled=True
     )
     client = await auth_client(user)
 
     resp = await client.patch(
-        f"/api/v1/chores/{chore.id}", json=_payload(start_date="0001-01-01", disabled=False)
+        f"/api/v1/chores/{chore.id}", json=_payload(start_date="1900-01-01", disabled=False)
     )
     assert resp.status_code == 200
     assert await _open_slot(db_session, chore.id) == datetime(2026, 12, 5, tzinfo=UTC)
@@ -1031,3 +1035,31 @@ async def test_undo_is_allowed_on_a_disabled_chore(
     await client.patch(f"/api/v1/chores/{chore.id}", json=_payload(disabled=True))
 
     assert (await client.delete(f"/api/v1/completions/{done['id']}")).status_code == 204
+
+
+async def test_a_reenabled_never_done_chore_stays_on_today_after_another_edit(
+    make_user: MakeUser,
+    make_household: MakeHousehold,
+    make_chore: MakeChore,
+    auth_client: AuthClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Re-enabling rolled the slot to today. A later edit that leaves the date and schedule
+    # alone must not re-seed it from the start date, or the backlog the roll cleared comes
+    # straight back (from year 1 on a pre-bound chore, ~740k slots).
+    monkeypatch.setattr(clock, "now", lambda: PINNED_NOW)
+    user = await make_user()
+    household = await make_household(members=[user])
+    chore = await make_chore(
+        household=household, start_date=LONG_AGO, repeats=RepeatPeriod.daily, disabled=True
+    )
+    chore_id = chore.id
+    client = await auth_client(user)
+
+    await client.patch(f"/api/v1/chores/{chore_id}", json=_payload(disabled=False))
+    assert await _open_slot(db_session, chore_id) == datetime(2026, 12, 5, tzinfo=UTC)
+
+    resp = await client.patch(f"/api/v1/chores/{chore_id}", json=_payload(title="Renamed"))
+    assert resp.status_code == 200
+    assert await _open_slot(db_session, chore_id) == datetime(2026, 12, 5, tzinfo=UTC)

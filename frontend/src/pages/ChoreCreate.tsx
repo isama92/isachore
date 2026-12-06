@@ -6,6 +6,7 @@ import { useAuth } from '../auth/useAuth'
 import { api, ApiError } from '../lib/api'
 import { householdIdsWithRole } from '../lib/permissions'
 import { endpoints } from '../lib/endpoints'
+import { formatDate, startDateWindow, todayISO } from '../lib/chores'
 import { routes } from '../lib/routes'
 import { ChoreForm, type ChoreFormValues, type ChoreSubmit } from '@/components/chores/ChoreForm'
 import { Label } from '@/components/ui/label'
@@ -175,7 +176,19 @@ export default function ChoreCreate() {
     ? clone.assignee_ids.filter((id) => !memberIdSet.has(id)).length
     : 0
   const droppedTags = clone ? clone.tag_ids.filter((id) => !tagIdSet.has(id)).length : 0
-  const showDrop = optionsHouseholdId === householdId && (droppedAssignees > 0 || droppedTags > 0)
+  // A cloned start date the API would refuse (more than a year from the household's today).
+  // ChoreForm swaps it for today on its own; this only says so, like the drops above, so a
+  // weekly chore cloned from a Monday does not quietly start on another weekday. Gated on the
+  // zone, which is what "today" is read in.
+  const cloneStart = clone?.start_date
+  const startWindow = timezone !== undefined ? startDateWindow(todayISO(timezone)) : null
+  const replacedStart =
+    cloneStart && startWindow && (cloneStart < startWindow.first || cloneStart > startWindow.last)
+      ? cloneStart
+      : null
+  const showDrop =
+    (optionsHouseholdId === householdId && (droppedAssignees > 0 || droppedTags > 0)) ||
+    replacedStart !== null
 
   const header = (
     <>
@@ -189,6 +202,9 @@ export default function ChoreCreate() {
             <p>{t('choreCreate.cloneDroppedAssignees', { count: droppedAssignees })}</p>
           )}
           {droppedTags > 0 && <p>{t('choreCreate.cloneDroppedTags', { count: droppedTags })}</p>}
+          {replacedStart !== null && (
+            <p>{t('choreCreate.cloneReplacedStartDate', { date: formatDate(replacedStart) })}</p>
+          )}
         </div>
       )}
     </>

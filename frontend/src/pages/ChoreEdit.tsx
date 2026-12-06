@@ -118,6 +118,9 @@ export default function ChoreEdit() {
           // pick their own first assignee.
           allowAssigneeOverride
           allowDisable
+          // The API exempts the date a chore already has from the start date window, so the
+          // form must keep it selectable too, or an old chore would lose its date on save.
+          keptStartDate={chore.start_date}
           header={
             <div className="flex flex-col gap-1.5">
               <Label>{t('choreCreate.household')}</Label>

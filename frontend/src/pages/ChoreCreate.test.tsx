@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 import ChoreCreate from './ChoreCreate'
-import { formatDate, todayISO } from '../lib/chores'
+import { formatDate, startDateWindow, todayISO } from '../lib/chores'
 import { mockFetch, renderWithProviders, membershipsFor } from '../test/utils'
 import { makeChore, makeHousehold, makeHouseholdMember, makeTag, makeUser } from '../test/fixtures'
 import type { Page } from '../lib/types'
@@ -85,6 +85,14 @@ function withRoutes(state?: unknown) {
   )
 }
 
+// A start date inside the window the form allows (a year either side of the household's
+// today) and not today itself, so a clone that carries it reads differently from one that fell
+// back. Relative rather than fixed, or the clone tests would start failing a year on.
+const CLONED_START = (() => {
+  const [y, m, d] = todayISO(makeHousehold().timezone).split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + 10)).toISOString().slice(0, 10)
+})()
+
 // The prefill payload a chore's "Clone" action pushes into router state.
 function cloneState(overrides: Record<string, unknown> = {}) {
   return {
@@ -92,7 +100,7 @@ function cloneState(overrides: Record<string, unknown> = {}) {
       household_id: 1,
       title: 'Scrub the tub',
       description: 'Do it well',
-      start_date: '2026-07-16',
+      start_date: CLONED_START,
       repeats: 'daily',
       assignment_type: 'least_done',
       assignee_ids: [2],
@@ -710,6 +718,8 @@ describe('ChoreCreate', () => {
     expect(within(assigneeTrigger).getByText('Jo Ng')).toBeInTheDocument()
     // Same household as the source, so nothing is dropped and no note shows.
     expect(screen.queryByText(/were not added/)).not.toBeInTheDocument()
+    // Its start date is inside the window, so it is kept and nothing says otherwise.
+    expect(screen.queryByText(/replaced with today/)).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Add chore' }))
 
@@ -718,12 +728,58 @@ describe('ChoreCreate', () => {
       household_id: 1,
       title: 'Scrub the tub',
       description: 'Do it well',
-      start_date: '2026-07-16',
+      start_date: CLONED_START,
       repeats: 'daily',
       assignment_type: 'least_done',
       assignee_ids: [2],
       tag_ids: [3],
     })
+  })
+
+  it.each(['first', 'last'] as const)(
+    'lets the calendar pick the %s day of the window and nothing past it',
+    async (edge) => {
+      // A clone opens the calendar on its own date's month, which puts the edge in view.
+      const window = startDateWindow(todayISO(makeHousehold().timezone))
+      const [y, m, d] = window[edge].split('-').map(Number)
+      const beyond = new Date(Date.UTC(y, m - 1, d + (edge === 'first' ? -1 : 1)))
+        .toISOString()
+        .slice(0, 10)
+      singleHouseholdMocks()
+      withRoutes(cloneState({ start_date: window[edge] }))
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+
+      await screen.findByLabelText('Title')
+      await user.click(screen.getByRole('button', { name: /Start date/ }))
+      const grid = await screen.findByRole('grid')
+      const day = (iso: string) => grid.querySelector(`[data-day="${iso}"]`)
+      expect(day(window[edge])).not.toHaveAttribute('data-disabled')
+      // The day past the edge can be in a month the calendar does not show at all, which is
+      // fine too; if it is shown as an outside day, it must be greyed out.
+      const past = day(beyond)
+      expect(past === null || past.hasAttribute('data-disabled')).toBe(true)
+    },
+  )
+
+  it('starts a clone with a start date outside the window on today instead, and says so', async () => {
+    // The API refuses a start date more than a year from today, so carrying the source chore's
+    // old date would make the clone fail on submit. Replacing it silently could move a weekly
+    // chore to another weekday unnoticed, hence the note.
+    const fetchMock = singleHouseholdMocks()
+    withRoutes(cloneState({ start_date: '2019-06-01' }))
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+
+    await screen.findByLabelText('Title')
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      `The original start date, ${formatDate('2019-06-01')}, is more than a year from today, so it was replaced with today.`,
+    )
+    expect(screen.getByRole('button', { name: /Start date/ })).toHaveTextContent(
+      formatDate(todayISO(makeHousehold().timezone)),
+    )
+    await user.click(screen.getByRole('button', { name: 'Add chore' }))
+
+    await screen.findByText('chores-list')
+    expect(postBody(fetchMock).start_date).toBe(todayISO(makeHousehold().timezone))
   })
 
   it('drops clone assignees/tags absent from the chosen household and notes it', async () => {

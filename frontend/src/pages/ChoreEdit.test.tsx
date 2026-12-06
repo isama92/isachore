@@ -402,6 +402,34 @@ describe('ChoreEdit', () => {
     expect(patchBody(fetchMock)).toHaveProperty('disabled', true)
   })
 
+  it('keeps a stored start date older than the window, and only that day of it', async () => {
+    // The API exempts the date a chore already has from the start date window. The form must
+    // too: falling back to today would move the chore's schedule on a save that changed
+    // nothing about it.
+    const old = { ...savedChore, start_date: '2019-06-01' }
+    const fetchMock = mockFetch([
+      { path: '/api/v1/chores/7', method: 'GET', body: old },
+      { path: MEMBERS, method: 'GET', body: page([]) },
+      { path: TAGS, method: 'GET', body: page([]) },
+      { path: '/api/v1/chores/7', method: 'PATCH', body: old },
+    ])
+    renderEdit()
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+
+    await screen.findByDisplayValue('Scrub the tub')
+    // June 2019 opens on its own month: the 1st is selectable, every other day is not.
+    await user.click(screen.getByRole('button', { name: /Start date/ }))
+    const grid = await screen.findByRole('grid')
+    const day = (iso: string) => grid.querySelector(`[data-day="${iso}"]`)
+    expect(day('2019-06-01')).not.toHaveAttribute('data-disabled')
+    expect(day('2019-06-02')).toHaveAttribute('data-disabled')
+    await user.keyboard('{Escape}')
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('chores-list')
+    expect(patchBody(fetchMock)).toHaveProperty('start_date', '2019-06-01')
+  })
+
   it('saves changes with a PATCH that omits the household, then navigates', async () => {
     const fetchMock = editMocks()
     renderEdit()

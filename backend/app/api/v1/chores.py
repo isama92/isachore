@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
@@ -29,6 +29,7 @@ from app.core.chores import (
     next_slot_after,
     slot_index,
     snap_to_slot,
+    start_date_window,
 )
 from app.core.household_log import changed_chore_fields, record_log_entry, snapshot_chore
 from app.core.households import (
@@ -417,6 +418,7 @@ async def _reconcile_open_occurrence(
     pool: list[User],
     *,
     was_unscheduled: bool,
+    redated: bool,
     reenabled: bool = False,
     turns_kept: bool = False,
 ) -> None:
@@ -527,8 +529,12 @@ async def _reconcile_open_occurrence(
             # an unscheduled chore's slot is its last completion moment ("available since"),
             # not a grid position: snapping that would hand a non-deadline straight to the due
             # machinery and land a chore the user just dated "today" weeks overdue.
+            #
+            # Only when the edit re-dates the chore (`redated`): its slot can have moved off
+            # the start date without a closure, when re-enabling rolled it on to today, and
+            # re-seeding it on a rename would bring back the backlog that roll cleared.
             first_occurrence(payload.start_date, rule, tz)
-            if latest_done is None or was_unscheduled
+            if (latest_done is None and redated) or was_unscheduled
             # Otherwise the row sits on the grid the chore had when it was written, which this
             # edit may have redefined. `snap_to_slot` is idempotent and moves it by days rather
             # than weeks (at most six, never backwards), so pinning weekdays re-dates the chore
@@ -581,6 +587,63 @@ async def _reconcile_open_occurrence(
                 occ.assignee_id = nxt.id if nxt is not None else None
 
 
+def _redates(chore: Chore, payload: ChoreUpdate) -> bool:
+    """Whether this edit redefines where the chore's first slot is: its start date or its
+    schedule (period, interval, weekdays) changes. Read before the edit is applied. The form
+    resends every field on each save, so this is what tells an edit that re-dates the chore
+    from one that renames it or changes who does it."""
+    return payload.start_date != chore.start_date or (
+        payload.repeats,
+        payload.repeat_interval,
+        payload.weekdays,
+    ) != (chore.repeats, chore.repeat_interval, chore.weekdays)
+
+
+async def _sets_start_date(session: SessionDep, chore: Chore, payload: ChoreUpdate) -> bool:
+    """Whether this edit puts the start date to use, and so must hold it to the window.
+
+    Not on every edit: the form resends the stored date on every save (a full replace), so
+    checking it unconditionally would lock every chore older than the window out of being
+    edited at all. Two cases count:
+
+    - the date changes (including None to a date, unscheduled to scheduled);
+    - the schedule changes on a chore that has never been closed. `_reconcile_open_occurrence`
+      then re-seeds its open slot from `first_occurrence(start_date)` under the new rule, so an
+      old date kept as it was would come back as a fresh backlog: a yearly chore from year 1
+      switched to daily is ~740k missed slots. With a closure behind it the slot is only
+      snapped, at most six days, and the start date is merely read by `slot_index`, which costs
+      the same for any date. An edit that changes neither never re-seeds (see `_redates`)."""
+    if payload.start_date != chore.start_date:
+        return True
+    if not _redates(chore, payload):
+        return False
+    # Structural, so a skip counts as a closure, as in `_reconcile_open_occurrence`.
+    closed = await session.scalar(
+        select(ChoreOccurrence.id)
+        .where(
+            ChoreOccurrence.chore_id == chore.id,
+            ChoreOccurrence.status == OccurrenceStatus.done,
+        )
+        .limit(1)
+    )
+    return closed is None
+
+
+def _refuse_start_date_out_of_range(start_date: date | None, timezone: str) -> None:
+    """400 for a start date more than `MAX_START_DATE_YEARS` from the household's today, on
+    either side (`start_date_window` says why there is a bound at all). An unscheduled chore
+    has no start date, so nothing to check. In the handler rather than the schema because
+    "today" needs the household's zone, which the payload does not carry."""
+    if start_date is None:
+        return
+    first, last = start_date_window(clock.now().astimezone(household_zone(timezone)).date())
+    if not first <= start_date <= last:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"The start date must be between {first.isoformat()} and {last.isoformat()}.",
+        )
+
+
 @router.post(
     "",
     response_model=ChoreRead,
@@ -591,7 +654,8 @@ async def _reconcile_open_occurrence(
             status.HTTP_400_BAD_REQUEST,
             "An assignee, a tag or the named current assignee does not belong where "
             "it must: assignees and tags have to be from the chore's own household, "
-            "and the current assignee has to be one of the chore's assignees.",
+            "and the current assignee has to be one of the chore's assignees. Or the "
+            "start date is more than a year before or after the household's today.",
         ),
         (
             status.HTTP_404_NOT_FOUND,
@@ -603,6 +667,7 @@ async def create_chore(
     payload: ChoreCreate, user: ApiUser, session: SessionDep, impersonator: Impersonator
 ) -> Chore:
     household = await _resolve_household_or_404(session, user, payload.household_id)
+    _refuse_start_date_out_of_range(payload.start_date, household.timezone)
     assignees = await _resolve_assignees(session, household, payload.assignee_ids)
     tags = await _resolve_tags(session, household, payload.tag_ids)
     chore = Chore(
@@ -752,7 +817,11 @@ async def get_chore(chore_id: int, user: ApiUser, session: SessionDep) -> Chore:
             status.HTTP_400_BAD_REQUEST,
             "An assignee, a tag or the named current assignee does not belong where "
             "it must: assignees and tags have to be from the chore's own household, "
-            "and the current assignee has to be one of the chore's assignees.",
+            "and the current assignee has to be one of the chore's assignees. Or the "
+            "start date is more than a year before or after the household's today and "
+            "the edit puts it to use: it changed, or the schedule changed on a chore "
+            "never completed or skipped. Otherwise an unchanged one is kept however old "
+            "it is.",
         ),
         (
             status.HTTP_404_NOT_FOUND,
@@ -774,12 +843,15 @@ async def update_chore(
     impersonator: Impersonator,
 ) -> Chore:
     chore = await _managed_chore_or_error(session, user, chore_id)
+    if await _sets_start_date(session, chore, payload):
+        _refuse_start_date_out_of_range(payload.start_date, chore.household.timezone)
     # The household is fixed at creation; re-validate assignees/tags against it.
     assignees = await _resolve_assignees(session, chore.household, payload.assignee_ids)
     tags = await _resolve_tags(session, chore.household, payload.tag_ids)
     # Read before the assignments below overwrite it: whether the open occurrence's slot sits
     # on a recurrence grid depends on the period the chore had, not the one it is getting.
     was_unscheduled = chore.repeats == RepeatPeriod.manual
+    redated = _redates(chore, payload)
     # Only an explicit False re-enables: None means the client left the flag alone.
     reenabled = chore.disabled and payload.disabled is False
     # Same reason, for the log: what the chore looked like before this edit. Diffed against a
@@ -807,6 +879,7 @@ async def update_chore(
         payload,
         assignees,
         was_unscheduled=was_unscheduled,
+        redated=redated,
         reenabled=reenabled,
         turns_kept=before.turns_follow_calendar and before.turn_length == chore.turn_length,
     )

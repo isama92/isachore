@@ -492,7 +492,8 @@
     "cloneDroppedAssignees_one": "{{count}} assegnatario non è stato aggiunto perché non appartiene a questo nucleo domestico.",
     "cloneDroppedAssignees_other": "{{count}} assegnatari non sono stati aggiunti perché non appartengono a questo nucleo domestico.",
     "cloneDroppedTags_one": "{{count}} etichetta non è stata aggiunta perché non appartiene a questo nucleo domestico.",
-    "cloneDroppedTags_other": "{{count}} etichette non sono state aggiunte perché non appartengono a questo nucleo domestico."
+    "cloneDroppedTags_other": "{{count}} etichette non sono state aggiunte perché non appartengono a questo nucleo domestico.",
+    "cloneReplacedStartDate": "La data di inizio originale, {{date}}, dista più di un anno da oggi, quindi è stata sostituita con oggi."
   },
   "choreEdit": {
     "title": "Modifica faccenda",

@@ -492,7 +492,8 @@
     "cloneDroppedAssignees_one": "{{count}} assignee was not added because it does not belong to this household.",
     "cloneDroppedAssignees_other": "{{count}} assignees were not added because they do not belong to this household.",
     "cloneDroppedTags_one": "{{count}} tag was not added because it does not belong to this household.",
-    "cloneDroppedTags_other": "{{count}} tags were not added because they do not belong to this household."
+    "cloneDroppedTags_other": "{{count}} tags were not added because they do not belong to this household.",
+    "cloneReplacedStartDate": "The original start date, {{date}}, is more than a year from today, so it was replaced with today."
   },
   "choreEdit": {
     "title": "Edit chore",
