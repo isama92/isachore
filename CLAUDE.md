@@ -37,7 +37,7 @@ and the traps that bite before you would think to look anything up.
   it has none of this conversation's context: what the feature does, its acceptance criteria,
   and to follow guidelines.md. It reports only, never edits. Then triage: fix real issues,
   skip false positives, note your calls. Re-run the suites if a fix touched code, then
-  commit. (The `ship` skill runs this flow.)
+  commit. (The `/ship-step` command runs this flow.)
 - Commit per completed step with a descriptive message; the pre-commit hook must pass.
 - **Keep the standard ports** (5173/8000/5432 dev, 80 prod). If a port is taken, another
   local project's stack probably holds it: never remap isachore's ports and never touch the
